@@ -9,18 +9,28 @@
     file or rebooting does not end a session early. When the time is up the task
     removes the block and deletes itself.
 
+    It can also be linked to the Freedom Blocker web app: sessions and schedules started
+    there are synced every minute and enforced here, and locked ones keep running even
+    if the computer goes offline.
+
     Run with no arguments to open the window. The scheduled task calls it with -Enforce.
 
 .PARAMETER Enforce
     Used by the scheduled task: re-apply or lift the block according to the saved session.
 
 .PARAMETER Status
-    Print the current session to the console and exit.
+    Print what is being blocked and exit.
+
+.PARAMETER Link
+    Link this computer to a web account: -Link -Server https://your-app.onrender.com -Code ABCD-EFGH
 #>
 [CmdletBinding()]
 param(
     [switch]$Enforce,
-    [switch]$Status
+    [switch]$Status,
+    [switch]$Link,
+    [string]$Server,
+    [string]$Code
 )
 
 $ErrorActionPreference = 'Stop'
@@ -31,6 +41,9 @@ $ErrorActionPreference = 'Stop'
 $AppName     = 'Freedom Blocker'
 $AppDir      = Join-Path $env:ProgramData 'FreedomBlocker'
 $StateFile   = Join-Path $AppDir 'session.json'
+$LinkFile    = Join-Path $AppDir 'link.json'
+$SyncFile    = Join-Path $AppDir 'synced.json'
+$ClientVersion = '2.0'
 $ConfigFile  = Join-Path $AppDir 'config.json'
 $LogFile     = Join-Path $AppDir 'enforcer.log'
 $InstalledPs = Join-Path $AppDir 'FreedomBlocker.ps1'
@@ -220,7 +233,7 @@ function Remove-HostsBlock {
 # ---------------------------------------------------------------------------
 # Scheduled task (runs as SYSTEM, enforces the block)
 # ---------------------------------------------------------------------------
-function Install-Enforcer([DateTime]$EndUtc) {
+function Install-Enforcer {
     if (-not (Test-Path $AppDir)) { New-Item -ItemType Directory -Path $AppDir -Force | Out-Null }
     # SYSTEM runs a copy in ProgramData so moving or deleting the download doesn't break it.
     if ($PSCommandPath -and ($PSCommandPath -ne $InstalledPs)) {
@@ -231,11 +244,11 @@ function Install-Enforcer([DateTime]$EndUtc) {
     $action = New-ScheduledTaskAction -Execute $psExe -Argument (
         "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$InstalledPs`" -Enforce")
 
-    # Repeat every minute until well past the end; the task removes itself once the time is up.
-    $window   = ($EndUtc - [DateTime]::UtcNow) + (New-TimeSpan -Days 1)
+    # Every minute, every day, plus at boot and logon. The task deletes itself once there
+    # is nothing left to block and the computer isn't linked to a web account.
     $triggers = @(
-        (New-ScheduledTaskTrigger -Once -At (Get-Date).AddSeconds(5) `
-            -RepetitionInterval (New-TimeSpan -Minutes 1) -RepetitionDuration $window),
+        (New-ScheduledTaskTrigger -Daily -At (Get-Date).Date `
+            -RepetitionInterval (New-TimeSpan -Minutes 1) -RepetitionDuration (New-TimeSpan -Days 1)),
         (New-ScheduledTaskTrigger -AtStartup),
         (New-ScheduledTaskTrigger -AtLogOn)
     )
@@ -246,6 +259,7 @@ function Install-Enforcer([DateTime]$EndUtc) {
     Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $triggers -Principal $principal `
         -Settings $settings -Description "$AppName - keeps blocked sites blocked until the session ends." `
         -Force | Out-Null
+    try { Start-ScheduledTask -TaskName $TaskName } catch { }
 }
 
 function Uninstall-Enforcer {
@@ -255,26 +269,153 @@ function Uninstall-Enforcer {
 # ---------------------------------------------------------------------------
 # Core actions
 # ---------------------------------------------------------------------------
-function Stop-ExpiredSession {
-    Remove-HostsBlock | Out-Null
-    if (Test-Path $StateFile) { Remove-Item $StateFile -Force }
-    Uninstall-Enforcer
+function Get-NowUnix([int64]$Offset = 0) { [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() + $Offset }
+function ConvertFrom-Unix([int64]$Unix) { [DateTimeOffset]::FromUnixTimeSeconds($Unix).UtcDateTime }
+
+# ---------------------------------------------------------------------------
+# Web account link and sync
+# ---------------------------------------------------------------------------
+function Get-Link {
+    $l = Read-Json $LinkFile
+    if ($l -and $l.Server -and $l.Token) { return $l }
+    return $null
+}
+
+function Get-Synced {
+    $s = Read-Json $SyncFile
+    if ($s) { return $s }
+    return [pscustomobject]@{ LastSyncUnix = 0; LastTryUnix = 0; PollSeconds = 60; OffsetSeconds = 0; Blocks = @(); Error = $null; DeviceName = $null }
+}
+
+function Get-ApiError($ErrorRecord) {
+    try {
+        $body = $ErrorRecord.ErrorDetails.Message | ConvertFrom-Json
+        if ($body.error) { return [string]$body.error }
+    } catch { }
+    return $ErrorRecord.Exception.Message
+}
+
+function Invoke-Api([string]$BaseUrl, [string]$Path, $Body, [string]$Token, [int]$Timeout = 60) {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    $headers = @{}
+    if ($Token) { $headers['Authorization'] = "Bearer $Token" }
+    $json = $Body | ConvertTo-Json -Depth 5 -Compress
+    Invoke-RestMethod -Method Post -Uri ($BaseUrl.TrimEnd('/') + $Path) -Headers $headers -UseBasicParsing `
+        -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($json)) -TimeoutSec $Timeout
+}
+
+function Connect-Account([string]$BaseUrl, [string]$LinkCode) {
+    $BaseUrl = $BaseUrl.Trim().TrimEnd('/')
+    if ($BaseUrl -notmatch '^https?://') { $BaseUrl = "https://$BaseUrl" }
+    # A free Render server can take a minute to wake up, hence the long timeout.
+    $r = Invoke-Api $BaseUrl '/api/device/pair' @{
+        code = $LinkCode.Trim(); hostname = $env:COMPUTERNAME; os = [Environment]::OSVersion.VersionString
+    } $null 120
+    Write-Json $LinkFile ([ordered]@{ Server = $BaseUrl; Token = $r.token; DeviceId = $r.deviceId; Name = $r.name; Account = $r.account })
+    if (Test-Path $SyncFile) { Remove-Item $SyncFile -Force }
+    Invoke-Sync -Force | Out-Null
+    Invoke-Enforce
+    Install-Enforcer
+    Write-Log "Linked to $BaseUrl as '$($r.name)' ($($r.account))."
+    return $r
+}
+
+function Invoke-Sync([switch]$Force) {
+    $link = Get-Link
+    if (-not $link) { return $false }
+    $synced = Get-Synced
+    $now = Get-NowUnix
+    $poll = [Math]::Max(30, [int]$synced.PollSeconds)
+    if (-not $Force -and ($now - [int64]$synced.LastTryUnix) -lt ($poll - 10)) { return $false }
+    $cached = @($synced.Blocks | Where-Object { $_ })
+    try {
+        $r = Invoke-Api $link.Server '/api/device/sync' @{
+            hostname = $env:COMPUTERNAME; version = $ClientVersion; blockingCount = (Get-EffectiveBlock).Domains.Count
+        } $link.Token 90
+        # Judge block times by the server's clock, so moving the PC clock forward doesn't end them early.
+        $offset = [int64]$r.now - (Get-NowUnix)
+        $ids = @($r.blocks | ForEach-Object { $_.id })
+        # Fail closed: a locked block the server stops listing (lost data, removed device) still runs to its end.
+        $keep = @($cached | Where-Object { $_.locked -and ($ids -notcontains $_.id) -and [int64]$_.endUnix -gt ($now + $offset) })
+        Write-Json $SyncFile ([ordered]@{
+            LastSyncUnix = $now; LastTryUnix = $now; PollSeconds = [int]$r.pollSeconds; OffsetSeconds = $offset
+            Blocks = @(@($r.blocks) + $keep); Error = $null; DeviceName = [string]$r.device.name
+        })
+        return $true
+    } catch {
+        $msg = Get-ApiError $_
+        $status = 0
+        try { $status = [int]$_.Exception.Response.StatusCode } catch { }
+        if ($status -eq 401) { $cached = @($cached | Where-Object { $_.locked }) }   # unlinked on the web: keep only locked blocks
+        Write-Json $SyncFile ([ordered]@{
+            LastSyncUnix = [int64]$synced.LastSyncUnix; LastTryUnix = $now; PollSeconds = $poll
+            OffsetSeconds = [int64]$synced.OffsetSeconds; Blocks = $cached; Error = $msg; DeviceName = $synced.DeviceName
+        })
+        Write-Log "Sync failed: $msg"
+        return $false
+    }
+}
+
+# ---------------------------------------------------------------------------
+# What to block right now: the local session plus synced blocks
+# ---------------------------------------------------------------------------
+function Get-EffectiveBlock {
+    $sites  = New-Object System.Collections.Generic.List[string]
+    $active = New-Object System.Collections.Generic.List[object]
+    $local  = Get-Session
+    if ($local -and $local.Active) {
+        $sites.AddRange([string[]]@($local.Sites))
+        $active.Add([pscustomobject]@{ Name = 'Started on this PC'; EndUtc = $local.EndUtc; Locked = $true; Count = $local.Sites.Count })
+    }
+    $synced = Get-Synced
+    $offset = [int64]$synced.OffsetSeconds
+    $now    = Get-NowUnix $offset
+    $future = 0
+    $next   = $null
+    foreach ($b in @($synced.Blocks)) {
+        if (-not $b) { continue }
+        $start = [int64]$b.startUnix; $end = [int64]$b.endUnix
+        if ($end -le $now) { continue }
+        $future++
+        if ($start -le $now) {
+            $sites.AddRange([string[]]@($b.sites))
+            $active.Add([pscustomobject]@{
+                Name = [string]$b.name; EndUtc = (ConvertFrom-Unix ($end - $offset)); Locked = [bool]$b.locked; Count = @($b.sites).Count
+            })
+        } elseif (-not $next -or $start -lt $next.StartUnix) {
+            $next = [pscustomobject]@{ Name = [string]$b.name; StartUnix = $start; StartUtc = (ConvertFrom-Unix ($start - $offset)) }
+        }
+    }
+    $uniqueSites = @($sites | Where-Object { $_ } | Sort-Object -Unique)
+    $endUtc = $null
+    foreach ($a in $active) { if (-not $endUtc -or $a.EndUtc -gt $endUtc) { $endUtc = $a.EndUtc } }
+    [pscustomobject]@{
+        Sites         = $uniqueSites
+        Domains       = @(if ($uniqueSites.Count) { Get-DomainsToBlock $uniqueSites })
+        Active        = $active.ToArray()
+        EndUtc        = $endUtc
+        Next          = $next
+        FutureSynced  = $future
+    }
 }
 
 function Invoke-Enforce {
-    $session = Get-Session
-    if (-not $session -or -not $session.Active) {
-        Stop-ExpiredSession
-        Write-Log 'Session over: block removed, task deleted.'
-        return
+    $local = Get-Session
+    if ($local -and -not $local.Active -and (Test-Path $StateFile)) { Remove-Item $StateFile -Force }
+    $eff = Get-EffectiveBlock
+    if ($eff.Domains.Count -gt 0) {
+        if (Set-HostsBlock $eff.Domains) { Write-Log "Block applied: $($eff.Domains.Count) hostnames." }
+    } elseif (Remove-HostsBlock) {
+        Write-Log 'Nothing to block: block removed.'
     }
-    $domains = $session.Domains
-    if (-not $domains -or $domains.Count -eq 0) { $domains = Get-DomainsToBlock $session.Sites }
-    if (Set-HostsBlock $domains) { Write-Log "Block (re)applied: $($domains.Count) hostnames until $($session.EndUtc.ToString('u'))." }
+    if (-not (Get-Link) -and $eff.Domains.Count -eq 0 -and $eff.FutureSynced -eq 0) {
+        Uninstall-Enforcer   # nothing left to do until the next session is started
+    }
+    return $eff
 }
 
 function Start-BlockSession([string[]]$Sites, [TimeSpan]$Duration) {
-    # Starts a session, or adds to the running one. A running session can be
+    # Starts a local session, or adds to the running one. A running session can be
     # extended and given more sites, never shortened or relaxed.
     $existing = Get-Session
     $endUtc   = [DateTime]::UtcNow + $Duration
@@ -286,9 +427,9 @@ function Start-BlockSession([string[]]$Sites, [TimeSpan]$Duration) {
     if ($Sites.Count -eq 0) { throw 'No valid websites in the list.' }
 
     Save-Session $endUtc $Sites
-    Set-HostsBlock (Get-DomainsToBlock $Sites) | Out-Null
-    Install-Enforcer $endUtc
-    Write-Log "Session started/extended: $($Sites.Count) sites until $($endUtc.ToString('u'))."
+    Invoke-Enforce | Out-Null
+    Install-Enforcer
+    Write-Log "Local session started/extended: $($Sites.Count) sites until $($endUtc.ToString('u'))."
     return Get-Session
 }
 
@@ -302,16 +443,31 @@ function Format-Remaining([TimeSpan]$t) {
 # Non-GUI entry points
 # ---------------------------------------------------------------------------
 if ($Enforce) {
-    try { Invoke-Enforce } catch { Write-Log "ERROR: $($_.Exception.Message)" ; exit 1 }
+    try { Invoke-Sync | Out-Null } catch { Write-Log "Sync error: $($_.Exception.Message)" }
+    try { Invoke-Enforce | Out-Null } catch { Write-Log "ERROR: $($_.Exception.Message)"; exit 1 }
     exit 0
 }
 
 if ($Status) {
-    $s = Get-Session
-    if ($s -and $s.Active) {
-        "Blocking $($s.Sites.Count) sites until $($s.EndUtc.ToLocalTime()) ($(Format-Remaining ($s.EndUtc - [DateTime]::UtcNow)) left):"
-        $s.Sites | ForEach-Object { "  $_" }
-    } else { 'No blocking session running.' }
+    $eff  = Get-EffectiveBlock
+    $link = Get-Link
+    if ($link) { "Linked to $($link.Server) as '$($link.Name)' ($($link.Account))." } else { 'Not linked to a web account.' }
+    if ($eff.Active.Count) {
+        "Blocking $($eff.Sites.Count) sites until $($eff.EndUtc.ToLocalTime()) ($(Format-Remaining ($eff.EndUtc - [DateTime]::UtcNow)) left):"
+        foreach ($a in $eff.Active) { "  $($a.Name): $($a.Count) sites until $($a.EndUtc.ToLocalTime())$(if ($a.Locked) { ' (locked)' })" }
+        $eff.Sites | ForEach-Object { "    $_" }
+    } else { 'Nothing blocked right now.' }
+    if ($eff.Next) { "Next: $($eff.Next.Name) at $($eff.Next.StartUtc.ToLocalTime())" }
+    exit 0
+}
+
+if ($Link) {
+    if (-not (Test-IsAdmin)) { Write-Error 'Run this from an administrator PowerShell.'; exit 1 }
+    if (-not $Server -or -not $Code) { Write-Error 'Usage: FreedomBlocker.ps1 -Link -Server https://your-app.onrender.com -Code ABCD-EFGH'; exit 1 }
+    try {
+        $r = Connect-Account $Server $Code
+        "Linked as '$($r.name)' to $($r.account)."
+    } catch { Write-Error "Linking failed: $(Get-ApiError $_)"; exit 1 }
     exit 0
 }
 
@@ -326,18 +482,37 @@ if (-not (Test-IsAdmin)) {
     exit
 }
 
-# Clean up a session that ended while the machine was off or the task was missing.
-$startup = Get-Session
-if ($startup -and -not $startup.Active) { Stop-ExpiredSession }
-elseif (-not $startup) { Remove-HostsBlock | Out-Null }
-elseif ($startup.Active -and -not (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue)) {
-    Install-Enforcer $startup.EndUtc   # task was deleted mid-session: put it back
-    Invoke-Enforce
+# Repair state: re-create the task if it was deleted while something still needs enforcing.
+$eff0 = Get-EffectiveBlock
+if (((Get-Link) -or $eff0.Domains.Count -gt 0 -or $eff0.FutureSynced -gt 0) -and
+    -not (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue)) {
+    Install-Enforcer
 }
+Invoke-Enforce | Out-Null
 
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
+Add-Type -AssemblyName Microsoft.VisualBasic
 [System.Windows.Forms.Application]::EnableVisualStyles()
+
+# A download from the web app carries pairing.json, so it links itself on first run.
+$pairingFile = if ($PSScriptRoot) { Join-Path $PSScriptRoot 'pairing.json' } else { $null }
+if ($pairingFile -and (Test-Path $pairingFile) -and -not (Get-Link)) {
+    $pairing = Read-Json $pairingFile
+    if ($pairing -and $pairing.server -and $pairing.code) {
+        try {
+            $r = Connect-Account $pairing.server $pairing.code
+            Remove-Item $pairingFile -Force -ErrorAction SilentlyContinue
+            [System.Windows.Forms.MessageBox]::Show(
+                "This PC is linked to $($r.account) as '$($r.name)'.`n`nSessions and schedules you start in the web app now block sites here.",
+                $AppName, 'OK', 'Information') | Out-Null
+        } catch {
+            [System.Windows.Forms.MessageBox]::Show(
+                "Couldn't link to your web account:`n`n$(Get-ApiError $_)`n`nYou can try again with 'Link to web account'.",
+                $AppName, 'OK', 'Warning') | Out-Null
+        }
+    }
+}
 
 $config = Read-Json $ConfigFile
 $savedSites = if ($config -and $config.Sites) { @($config.Sites) } else { $DefaultSites }
@@ -347,104 +522,124 @@ $savedMins  = if ($config -and $null -ne $config.Minutes) { [int]$config.Minutes
 $font     = New-Object System.Drawing.Font('Segoe UI', 10)
 $boldFont = New-Object System.Drawing.Font('Segoe UI', 11, [System.Drawing.FontStyle]::Bold)
 
+function New-Label($text, $x, $y, $w = 0, $h = 0) {
+    $l = New-Object System.Windows.Forms.Label
+    $l.Text = $text
+    $l.Location = New-Object System.Drawing.Point($x, $y)
+    if ($w) { $l.Size = New-Object System.Drawing.Size($w, $h) } else { $l.AutoSize = $true }
+    $form.Controls.Add($l)
+    return $l
+}
+function New-Button($text, $x, $y, $w, $h) {
+    $b = New-Object System.Windows.Forms.Button
+    $b.Text = $text
+    $b.Location = New-Object System.Drawing.Point($x, $y)
+    $b.Size = New-Object System.Drawing.Size($w, $h)
+    $form.Controls.Add($b)
+    return $b
+}
+
 $form = New-Object System.Windows.Forms.Form
 $form.Text = $AppName
-$form.ClientSize = New-Object System.Drawing.Size(440, 560)
+$form.ClientSize = New-Object System.Drawing.Size(440, 660)
 $form.StartPosition = 'CenterScreen'
 $form.FormBorderStyle = 'FixedSingle'
 $form.MaximizeBox = $false
 $form.Font = $font
 
-$status = New-Object System.Windows.Forms.Label
-$status.Location = New-Object System.Drawing.Point(16, 14)
-$status.Size = New-Object System.Drawing.Size(408, 56)
+$status = New-Label '' 16 12 408 76
 $status.Font = $boldFont
-$form.Controls.Add($status)
 
-$sitesLabel = New-Object System.Windows.Forms.Label
-$sitesLabel.Text = 'Websites to block (one per line):'
-$sitesLabel.Location = New-Object System.Drawing.Point(16, 76)
-$sitesLabel.AutoSize = $true
-$form.Controls.Add($sitesLabel)
+$sitesLabel = New-Label 'Websites to block (one per line):' 16 94
 
 $sitesBox = New-Object System.Windows.Forms.TextBox
 $sitesBox.Multiline = $true
 $sitesBox.ScrollBars = 'Vertical'
 $sitesBox.AcceptsReturn = $true
-$sitesBox.Location = New-Object System.Drawing.Point(16, 100)
-$sitesBox.Size = New-Object System.Drawing.Size(408, 280)
+$sitesBox.Location = New-Object System.Drawing.Point(16, 118)
+$sitesBox.Size = New-Object System.Drawing.Size(408, 230)
 $sitesBox.Text = ($savedSites -join "`r`n")
 $form.Controls.Add($sitesBox)
 
-$durLabel = New-Object System.Windows.Forms.Label
-$durLabel.Text = 'Block for:'
-$durLabel.Location = New-Object System.Drawing.Point(16, 396)
-$durLabel.AutoSize = $true
-$form.Controls.Add($durLabel)
-
+New-Label 'Block for:' 16 364 | Out-Null
 $hours = New-Object System.Windows.Forms.NumericUpDown
-$hours.Location = New-Object System.Drawing.Point(96, 393)
+$hours.Location = New-Object System.Drawing.Point(96, 361)
 $hours.Size = New-Object System.Drawing.Size(64, 26)
 $hours.Minimum = 0; $hours.Maximum = 720
 $hours.Value = [Math]::Min([Math]::Max($savedHours, 0), 720)
 $form.Controls.Add($hours)
-
-$hLabel = New-Object System.Windows.Forms.Label
-$hLabel.Text = 'hours'
-$hLabel.Location = New-Object System.Drawing.Point(164, 396)
-$hLabel.AutoSize = $true
-$form.Controls.Add($hLabel)
-
+New-Label 'hours' 164 364 | Out-Null
 $mins = New-Object System.Windows.Forms.NumericUpDown
-$mins.Location = New-Object System.Drawing.Point(220, 393)
+$mins.Location = New-Object System.Drawing.Point(220, 361)
 $mins.Size = New-Object System.Drawing.Size(64, 26)
 $mins.Minimum = 0; $mins.Maximum = 59; $mins.Increment = 5
 $mins.Value = [Math]::Min([Math]::Max($savedMins, 0), 59)
 $form.Controls.Add($mins)
+New-Label 'minutes' 288 364 | Out-Null
 
-$mLabel = New-Object System.Windows.Forms.Label
-$mLabel.Text = 'minutes'
-$mLabel.Location = New-Object System.Drawing.Point(288, 396)
-$mLabel.AutoSize = $true
-$form.Controls.Add($mLabel)
-
-$startBtn = New-Object System.Windows.Forms.Button
-$startBtn.Location = New-Object System.Drawing.Point(16, 436)
-$startBtn.Size = New-Object System.Drawing.Size(408, 44)
+$startBtn = New-Button 'Start blocking' 16 402 408 44
 $startBtn.Font = $boldFont
-$form.Controls.Add($startBtn)
 
-$note = New-Object System.Windows.Forms.Label
-$note.Location = New-Object System.Drawing.Point(16, 490)
-$note.Size = New-Object System.Drawing.Size(408, 60)
+$note = New-Label ("Blocks every browser and app. A session started here can be extended or given " +
+                   "more sites, but not shortened or cancelled - rebooting won't end it.") 16 454 408 44
 $note.ForeColor = [System.Drawing.Color]::DimGray
-$note.Text = "Blocks every browser and app. Once started, a session can be extended or " +
-             "given more sites, but not shortened or cancelled - rebooting won't end it."
-$form.Controls.Add($note)
+
+$sep = New-Object System.Windows.Forms.Label
+$sep.BorderStyle = 'Fixed3D'
+$sep.Location = New-Object System.Drawing.Point(16, 508)
+$sep.Size = New-Object System.Drawing.Size(408, 2)
+$form.Controls.Add($sep)
+
+$linkLabel = New-Label '' 16 518 408 70
+$linkBtn = New-Button '' 16 600 200 40
+$syncBtn = New-Button 'Sync now' 224 600 200 40
 
 function Update-Ui {
-    $s = Get-Session
-    if ($s -and $s.Active) {
-        $left = $s.EndUtc - [DateTime]::UtcNow
+    $eff = Get-EffectiveBlock
+    if ($eff.Active.Count) {
+        $left = $eff.EndUtc - [DateTime]::UtcNow
         $status.ForeColor = [System.Drawing.Color]::Firebrick
-        $status.Text = "BLOCKING $($s.Sites.Count) site(s)`n$(Format-Remaining $left) left - until $($s.EndUtc.ToLocalTime().ToString('g'))"
-        $startBtn.Text = 'Add sites / extend session'
-        $sitesLabel.Text = 'Blocked now (add more lines to block more):'
+        $names = ($eff.Active | ForEach-Object { $_.Name } | Select-Object -Unique) -join ', '
+        $status.Text = "BLOCKING $($eff.Sites.Count) site(s)`n$(Format-Remaining $left) left - until $($eff.EndUtc.ToLocalTime().ToString('g'))`n$names"
     } else {
         $status.ForeColor = [System.Drawing.Color]::SeaGreen
-        $status.Text = "Not blocking.`nPick sites and a duration, then start."
+        $nextText = if ($eff.Next) { "`nNext: $($eff.Next.Name) at $($eff.Next.StartUtc.ToLocalTime().ToString('g'))" } else { '' }
+        $status.Text = "Not blocking.$nextText"
+    }
+    $local = Get-Session
+    if ($local -and $local.Active) {
+        $startBtn.Text = 'Add sites / extend this PC''s session'
+        $sitesLabel.Text = 'Blocked by this PC''s session (add lines to block more):'
+    } else {
         $startBtn.Text = 'Start blocking'
         $sitesLabel.Text = 'Websites to block (one per line):'
     }
-    return $s
+
+    $link = Get-Link
+    if ($link) {
+        $synced = Get-Synced
+        $when = if ([int64]$synced.LastSyncUnix -gt 0) {
+            $ago = (Get-NowUnix) - [int64]$synced.LastSyncUnix
+            if ($ago -lt 90) { 'just now' } elseif ($ago -lt 3600) { "$([int]($ago / 60)) min ago" } else { "$([int]($ago / 3600)) h ago" }
+        } else { 'not yet' }
+        $err = if ($synced.Error) { "`nLast try failed: $($synced.Error)" } else { '' }
+        $name = if ($synced.DeviceName) { $synced.DeviceName } else { $link.Name }
+        $linkLabel.ForeColor = if ($synced.Error) { [System.Drawing.Color]::DarkOrange } else { [System.Drawing.Color]::DimGray }
+        $linkLabel.Text = "Linked to $($link.Account) as '$name'.`nSynced $when with $($link.Server)$err"
+        $linkBtn.Text = 'Open web app'
+        $syncBtn.Enabled = $true
+    } else {
+        $linkLabel.ForeColor = [System.Drawing.Color]::DimGray
+        $linkLabel.Text = "Not linked. Link this PC to the web app to block it from your phone or on a schedule."
+        $linkBtn.Text = 'Link to web account...'
+        $syncBtn.Enabled = $false
+    }
+    return $eff
 }
 
-$script:wasActive = $false
-$initial = Update-Ui
-if ($initial -and $initial.Active) {
-    $sitesBox.Text = ($initial.Sites -join "`r`n")
-    $script:wasActive = $true
-}
+$initialLocal = Get-Session
+if ($initialLocal -and $initialLocal.Active) { $sitesBox.Text = ($initialLocal.Sites -join "`r`n") }
+$script:lastDomainCount = (Update-Ui).Domains.Count
 
 $startBtn.Add_Click({
     $lines = @($sitesBox.Text -split "`r?`n" | Where-Object { $_.Trim() })
@@ -478,7 +673,6 @@ $startBtn.Add_Click({
         Write-Json $ConfigFile ([ordered]@{ Sites = $valid; Hours = [int]$hours.Value; Minutes = [int]$mins.Value })
         $s = Start-BlockSession $valid $duration
         $sitesBox.Text = ($s.Sites -join "`r`n")
-        $script:wasActive = $true
         Update-Ui | Out-Null
         [System.Windows.Forms.MessageBox]::Show(
             "Blocking is on.`n`nTabs that are already open may keep working until you restart the browser, " +
@@ -489,15 +683,42 @@ $startBtn.Add_Click({
     } finally { $form.Cursor = 'Default' }
 })
 
+$linkBtn.Add_Click({
+    $link = Get-Link
+    if ($link) { Start-Process $link.Server; return }
+    $url = [Microsoft.VisualBasic.Interaction]::InputBox(
+        "Web app address (shown on the Devices page, under 'Linking code'):", $AppName, 'https://')
+    if (-not $url -or $url -eq 'https://') { return }
+    $linkCode = [Microsoft.VisualBasic.Interaction]::InputBox('Linking code (like ABCD-EFGH):', $AppName, '')
+    if (-not $linkCode) { return }
+    try {
+        $form.Cursor = 'WaitCursor'
+        $r = Connect-Account $url $linkCode
+        Update-Ui | Out-Null
+        [System.Windows.Forms.MessageBox]::Show("Linked to $($r.account) as '$($r.name)'.", $AppName, 'OK', 'Information') | Out-Null
+    } catch {
+        [System.Windows.Forms.MessageBox]::Show("Linking failed:`n`n$(Get-ApiError $_)", $AppName, 'OK', 'Error') | Out-Null
+    } finally { $form.Cursor = 'Default' }
+})
+
+$syncBtn.Add_Click({
+    try {
+        $form.Cursor = 'WaitCursor'
+        Invoke-Sync -Force | Out-Null
+        $script:lastDomainCount = (Invoke-Enforce).Domains.Count
+    } finally { $form.Cursor = 'Default' }
+    Update-Ui | Out-Null
+})
+
 $timer = New-Object System.Windows.Forms.Timer
 $timer.Interval = 1000
+$script:ticks = 0
 $timer.Add_Tick({
-    $s = Update-Ui
-    if ($script:wasActive -and -not ($s -and $s.Active)) {
-        # Time is up: lift the block now instead of waiting for the task's next run.
-        $script:wasActive = $false
-        try { Stop-ExpiredSession } catch { }
-        Update-Ui | Out-Null
+    $script:ticks++
+    $eff = Update-Ui
+    # Apply changes (a block starting or ending) right away instead of waiting for the task.
+    if ($eff.Domains.Count -ne $script:lastDomainCount -or ($script:ticks % 30) -eq 0) {
+        try { $script:lastDomainCount = (Invoke-Enforce).Domains.Count } catch { }
     }
 })
 $timer.Start()
