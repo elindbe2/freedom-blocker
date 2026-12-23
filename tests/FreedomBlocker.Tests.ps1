@@ -8,7 +8,14 @@ $e=$null;$t=$null
 $ast=[System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot '../windows/FreedomBlocker.ps1'),[ref]$t,[ref]$e)
 if ($e.Count) { throw "Parse errors: $($e -join '; ')" }
 $env:ProgramData="$tmp/pd"; $env:SystemRoot="$tmp/sr"
-foreach($s in $ast.EndBlock.Statements){ if($s -is [System.Management.Automation.Language.FunctionDefinitionAst] -or ($s -is [System.Management.Automation.Language.AssignmentStatementAst] -and $s.Extent.Text -notmatch 'System\.(Drawing|Windows)' -and ($s.Extent.StartLineNumber -lt 75 -or $s.Extent.Text -like '$UrlScheme*'))){ . ([scriptblock]::Create($s.Extent.Text)) } }
+# Functions, plus the constants assigned before the first entry point (if ($Enforce) ...).
+$firstIf = ($ast.EndBlock.Statements | Where-Object { $_ -is [System.Management.Automation.Language.IfStatementAst] } | Select-Object -First 1).Extent.StartLineNumber
+foreach($s in $ast.EndBlock.Statements){
+    if ($s -is [System.Management.Automation.Language.FunctionDefinitionAst] -or
+        ($s -is [System.Management.Automation.Language.AssignmentStatementAst] -and $s.Extent.StartLineNumber -lt $firstIf)) {
+        . ([scriptblock]::Create($s.Extent.Text))
+    }
+}
 $HostsPath="$tmp/hosts"; "127.0.0.1 localhost" | Set-Content $HostsPath
 $script:failed = 0
 $script:task = $false

@@ -31,6 +31,27 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+# The window runs without a console, so an error would otherwise vanish silently:
+# log it and show it in a message box.
+trap {
+    $detail = "$($_.Exception.Message)`n`nAt line $($_.InvocationInfo.ScriptLineNumber): $($_.InvocationInfo.Line.Trim())"
+    foreach ($dir in @((Join-Path $env:ProgramData 'FreedomBlocker'), $env:TEMP)) {
+        try {
+            if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+            Add-Content -Path (Join-Path $dir 'FreedomBlocker-error.log') -Value ("{0:u}  {1}" -f (Get-Date), $detail)
+            break
+        } catch { }
+    }
+    if (-not $Enforce -and -not $Status) {
+        try {
+            Add-Type -AssemblyName System.Windows.Forms
+            [System.Windows.Forms.MessageBox]::Show("Freedom Blocker hit an error and couldn't open:`n`n$detail",
+                'Freedom Blocker', 'OK', 'Error') | Out-Null
+        } catch { }
+    }
+    exit 1
+}
+
 # ---------------------------------------------------------------------------
 # Paths and constants
 # ---------------------------------------------------------------------------
@@ -787,6 +808,9 @@ $form.ClientSize = New-Object System.Drawing.Size(540, 640)
 $form.StartPosition = 'CenterScreen'
 $form.FormBorderStyle = 'FixedSingle'
 $form.MaximizeBox = $false
+# Started from a hidden console, the window can open behind everything else: bring it to the front.
+$form.TopMost = $true
+$form.Add_Shown({ $form.Activate(); $form.TopMost = $false })
 $form.Font = $font
 
 $status = Add-Control $form (New-Ctl Label) 14 10 512 66
@@ -942,7 +966,7 @@ function Update-Status {
         $status.Text = "BLOCKING $($eff.Sites.Count) site(s) - $(Format-Remaining ($eff.EndLocal - $eff.NowLocal)) left`nuntil $($eff.EndLocal.ToString('g'))"
     } else {
         $status.ForeColor = $green
-        $status.Text = 'Not blocking.' + $(if ($eff.Next) { "`nNext: $($eff.Next.Name), $($eff.Next.StartLocal.ToString('ddd g'))" } else { '' })
+        $status.Text = 'Not blocking.' + $(if ($eff.Next) { "`nNext: $($eff.Next.Name), $($eff.Next.StartLocal.ToString('ddd')) $($eff.Next.StartLocal.ToString('g'))" } else { '' })
     }
     # Rebuild the running list only when it changes, so the selection survives.
     $sig = (@($eff.Active | ForEach-Object { "$($_.Kind)|$($_.Id)|$($_.EndLocal.Ticks)" }) -join ';')

@@ -36,6 +36,10 @@ The window has three tabs:
 - **Lists:** your block lists.
 - **Schedules:** recurring blocks.
 
+If no window appears, run **`Troubleshoot.bat`** instead. It opens the app from a visible
+PowerShell window that stays open, so any error can be read. Errors are also logged to
+`C:\ProgramData\FreedomBlocker\FreedomBlocker-error.log`.
+
 Restart your browser after a block starts: tabs that are already open can keep working for a
 minute or two because browsers reuse open connections.
 
