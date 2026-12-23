@@ -105,8 +105,9 @@ you type a sentence first, on purpose.
 
 ## Tests
 
-The blocking, schedule, lock and clock logic can be tested on any OS with PowerShell 7:
+Both test suites run on any OS with PowerShell 7:
 
 ```bash
-pwsh -NoProfile -File tests/FreedomBlocker.Tests.ps1
+pwsh -NoProfile -File tests/FreedomBlocker.Tests.ps1   # blocking, schedules, locks, clock, links
+pwsh -NoProfile -File tests/GuiSmoke.Tests.ps1         # builds the window with stand-in WinForms classes and clicks through it
 ```

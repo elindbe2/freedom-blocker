@@ -311,8 +311,11 @@ function ConvertTo-Sites($Items) {
 function Get-Config {
     $c = Read-Json $ConfigFile
     $cfg = [pscustomobject]@{ Lists = @(); Schedules = @(); Hours = 1; Minutes = 0; LastListIds = @(); Locked = $true }
+    $migrated = $false
     if (-not $c) {
+        # First run: save the starter lists right away so their ids stay the same between reads.
         $cfg.Lists = @($PresetLists | ForEach-Object { [pscustomobject]@{ Id = (New-ShortId); Name = $_.Name; Sites = @($_.Sites | Sort-Object) } })
+        try { Save-Config $cfg } catch { }
         return $cfg
     }
     if ($c.Lists) {
@@ -321,6 +324,7 @@ function Get-Config {
         # Version 1 kept a single site list: keep it, and add the presets.
         $cfg.Lists = @($PresetLists | ForEach-Object { [pscustomobject]@{ Id = (New-ShortId); Name = $_.Name; Sites = @($_.Sites | Sort-Object) } })
         if ($c.Sites) { $cfg.Lists = @([pscustomobject]@{ Id = (New-ShortId); Name = 'My sites'; Sites = @(ConvertTo-Sites $c.Sites) }) + $cfg.Lists }
+        $migrated = $true
     }
     if ($c.Schedules) {
         $cfg.Schedules = @($c.Schedules | ForEach-Object {
@@ -335,6 +339,7 @@ function Get-Config {
     if ($null -ne $c.Minutes) { $cfg.Minutes = [int]$c.Minutes }
     if ($null -ne $c.Locked)  { $cfg.Locked = [bool]$c.Locked }
     if ($c.LastListIds)       { $cfg.LastListIds = @($c.LastListIds | ForEach-Object { [string]$_ }) }
+    if ($migrated) { try { Save-Config $cfg } catch { } }   # keep the new ids stable
     return $cfg
 }
 
@@ -793,13 +798,13 @@ function New-Ctl([string]$Type, [string]$Text = '') {
 # Runs an action; shows its error in a message box instead of crashing the window.
 function Invoke-Safely([scriptblock]$Action) {
     try {
-        $form.Cursor = 'WaitCursor'
+        $form.Cursor = [System.Windows.Forms.Cursors]::WaitCursor
         & $Action
         return $true
     } catch {
         Show-Message $_.Exception.Message 'Warning'
         return $false
-    } finally { $form.Cursor = 'Default' }
+    } finally { $form.Cursor = [System.Windows.Forms.Cursors]::Default }
 }
 
 $form = New-Object System.Windows.Forms.Form
@@ -813,8 +818,8 @@ $form.TopMost = $true
 $form.Add_Shown({ $form.Activate(); $form.TopMost = $false })
 $form.Font = $font
 
-$status = Add-Control $form (New-Ctl Label) 14 10 512 66
-$status.Font = $boldFont
+$statusLabel = Add-Control $form (New-Ctl Label) 14 10 512 66
+$statusLabel.Font = $boldFont
 
 $tabs = Add-Control $form (New-Ctl TabControl) 10 80 520 550
 $tabBlock = New-Ctl TabPage 'Block'
@@ -895,7 +900,7 @@ $delSchedBtn  = Add-Control $tabSched (New-Ctl Button 'Delete') 400 458 100 32
 # ---------------------------------------------------------------- state and refresh
 $script:cfg = Get-Config
 $script:activeItems = @()
-$script:activeSig = ''
+$script:activeSig = $null   # differs from '' so the empty state is drawn the first time
 $script:editListId = $null
 $script:editSchedId = $null
 
@@ -962,11 +967,11 @@ function Show-ScheduleEditor([string]$Id) {
 function Update-Status {
     $eff = Get-EffectiveBlock
     if ($eff.Active.Count) {
-        $status.ForeColor = $red
-        $status.Text = "BLOCKING $($eff.Sites.Count) site(s) - $(Format-Remaining ($eff.EndLocal - $eff.NowLocal)) left`nuntil $($eff.EndLocal.ToString('g'))"
+        $statusLabel.ForeColor = $red
+        $statusLabel.Text = "BLOCKING $($eff.Sites.Count) site(s) - $(Format-Remaining ($eff.EndLocal - $eff.NowLocal)) left`nuntil $($eff.EndLocal.ToString('g'))"
     } else {
-        $status.ForeColor = $green
-        $status.Text = 'Not blocking.' + $(if ($eff.Next) { "`nNext: $($eff.Next.Name), $($eff.Next.StartLocal.ToString('ddd')) $($eff.Next.StartLocal.ToString('g'))" } else { '' })
+        $statusLabel.ForeColor = $green
+        $statusLabel.Text = 'Not blocking.' + $(if ($eff.Next) { "`nNext: $($eff.Next.Name), $($eff.Next.StartLocal.ToString('ddd')) $($eff.Next.StartLocal.ToString('g'))" } else { '' })
     }
     # Rebuild the running list only when it changes, so the selection survives.
     $sig = (@($eff.Active | ForEach-Object { "$($_.Kind)|$($_.Id)|$($_.EndLocal.Ticks)" }) -join ';')
