@@ -1,36 +1,27 @@
 <#
 .SYNOPSIS
-    Freedom Blocker - block distracting websites system-wide on Windows for a set time.
+    Freedom Blocker - block distracting websites on Windows, in every browser, for a set time.
 
 .DESCRIPTION
-    Blocks sites through the Windows hosts file, so every browser (Chrome, Edge,
-    Firefox, Brave, Opera...) and every app is blocked at once. A SYSTEM scheduled
-    task re-applies the block every minute and at boot, so hand-editing the hosts
-    file or rebooting does not end a session early. When the time is up the task
-    removes the block and deletes itself.
+    Saved block lists, one-off sessions, recurring schedules (e.g. weekdays 9 to 12) and
+    locked mode, all stored on this PC. No account, no server.
 
-    It can also be linked to the Freedom Blocker web app: sessions and schedules started
-    there are synced every minute and enforced here, and locked ones keep running even
-    if the computer goes offline.
+    Sites are blocked through the Windows hosts file, so every browser and app is covered.
+    A SYSTEM scheduled task re-applies the block every minute and at boot, so editing the
+    hosts file, switching browsers, rebooting or changing the clock doesn't end a block early.
 
     Run with no arguments to open the window. The scheduled task calls it with -Enforce.
 
 .PARAMETER Enforce
-    Used by the scheduled task: re-apply or lift the block according to the saved session.
+    Used by the scheduled task: apply or lift blocks according to sessions and schedules.
 
 .PARAMETER Status
     Print what is being blocked and exit.
-
-.PARAMETER Link
-    Link this computer to a web account: -Link -Server https://your-app.onrender.com -Code ABCD-EFGH
 #>
 [CmdletBinding()]
 param(
     [switch]$Enforce,
-    [switch]$Status,
-    [switch]$Link,
-    [string]$Server,
-    [string]$Code
+    [switch]$Status
 )
 
 $ErrorActionPreference = 'Stop'
@@ -38,28 +29,26 @@ $ErrorActionPreference = 'Stop'
 # ---------------------------------------------------------------------------
 # Paths and constants
 # ---------------------------------------------------------------------------
-$AppName     = 'Freedom Blocker'
-$AppDir      = Join-Path $env:ProgramData 'FreedomBlocker'
-$StateFile   = Join-Path $AppDir 'session.json'
-$LinkFile    = Join-Path $AppDir 'link.json'
-$SyncFile    = Join-Path $AppDir 'synced.json'
-$ClientVersion = '2.0'
-$ConfigFile  = Join-Path $AppDir 'config.json'
-$LogFile     = Join-Path $AppDir 'enforcer.log'
-$InstalledPs = Join-Path $AppDir 'FreedomBlocker.ps1'
-$HostsPath   = Join-Path $env:SystemRoot 'System32\drivers\etc\hosts'
-$TaskName    = 'FreedomBlockerEnforcer'
-$BeginMarker = '# >>> FreedomBlocker BEGIN (managed automatically - edits are undone every minute)'
-$EndMarker   = '# <<< FreedomBlocker END'
+$AppName      = 'Freedom Blocker'
+$AppDir       = Join-Path $env:ProgramData 'FreedomBlocker'
+$ConfigFile   = Join-Path $AppDir 'config.json'     # lists and schedules
+$SessionsFile = Join-Path $AppDir 'sessions.json'   # one-off sessions
+$ClockFile    = Join-Path $AppDir 'clock.json'      # tamper-resistant clock
+$OldStateFile = Join-Path $AppDir 'session.json'    # version 1 format, migrated on read
+$LogFile      = Join-Path $AppDir 'enforcer.log'
+$InstalledPs  = Join-Path $AppDir 'FreedomBlocker.ps1'
+$HostsPath    = Join-Path $env:SystemRoot 'System32\drivers\etc\hosts'
+$TaskName     = 'FreedomBlockerEnforcer'
+$BeginMarker  = '# >>> FreedomBlocker BEGIN (managed automatically - edits are undone every minute)'
+$EndMarker    = '# <<< FreedomBlocker END'
+$DayNames     = @('Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat')
 
-$DefaultSites = @(
-    'facebook.com'
-    'instagram.com'
-    'x.com'
-    'reddit.com'
-    'youtube.com'
-    'tiktok.com'
-    'news.ycombinator.com'
+$PresetLists = @(
+    @{ Name = 'Social media'; Sites = @('facebook.com', 'instagram.com', 'x.com', 'threads.net', 'tiktok.com', 'snapchat.com', 'linkedin.com', 'pinterest.com', 'bsky.app') }
+    @{ Name = 'News'; Sites = @('cnn.com', 'foxnews.com', 'nytimes.com', 'washingtonpost.com', 'wsj.com', 'bbc.com', 'theguardian.com', 'news.google.com', 'drudgereport.com', 'dailywire.com') }
+    @{ Name = 'Video & streaming'; Sites = @('youtube.com', 'netflix.com', 'twitch.tv', 'hulu.com', 'disneyplus.com', 'max.com', 'primevideo.com', 'rumble.com', 'kick.com') }
+    @{ Name = 'Forums'; Sites = @('reddit.com', 'news.ycombinator.com', '4chan.org', 'quora.com', 'discord.com') }
+    @{ Name = 'Shopping'; Sites = @('amazon.com', 'ebay.com', 'etsy.com', 'walmart.com', 'target.com', 'temu.com', 'shein.com', 'aliexpress.com') }
 )
 
 # Subdomains added for every site, since the hosts file has no wildcards.
@@ -129,6 +118,7 @@ function Get-DomainsToBlock([string[]]$Sites) {
     return @($set)
 }
 
+
 function Read-Json([string]$Path) {
     if (-not (Test-Path $Path)) { return $null }
     try { return Get-Content -Path $Path -Raw -Encoding UTF8 | ConvertFrom-Json } catch { return $null }
@@ -136,30 +126,12 @@ function Read-Json([string]$Path) {
 
 function Write-Json([string]$Path, $Object) {
     if (-not (Test-Path $AppDir)) { New-Item -ItemType Directory -Path $AppDir -Force | Out-Null }
-    $Object | ConvertTo-Json -Depth 5 | Set-Content -Path $Path -Encoding UTF8
+    $tmp = "$Path.tmp"
+    $Object | ConvertTo-Json -Depth 8 | Set-Content -Path $tmp -Encoding UTF8
+    Move-Item -Path $tmp -Destination $Path -Force
 }
 
-function Get-Session {
-    $s = Read-Json $StateFile
-    if (-not $s -or -not $s.EndUnix) { return $null }
-    # Unix seconds, so neither culture nor JSON date handling can change its meaning.
-    try { $end = [DateTimeOffset]::FromUnixTimeSeconds([int64]$s.EndUnix).UtcDateTime } catch { return $null }
-    [pscustomobject]@{
-        EndUtc  = $end
-        Sites   = @($s.Sites)
-        Domains = @($s.Domains)
-        Active  = ([DateTime]::UtcNow -lt $end)
-    }
-}
-
-function Save-Session([DateTime]$EndUtc, [string[]]$Sites) {
-    Write-Json $StateFile ([ordered]@{
-        EndUnix = ([DateTimeOffset]$EndUtc.ToUniversalTime()).ToUnixTimeSeconds()
-        EndUtc  = $EndUtc.ToUniversalTime().ToString('u')   # for humans only
-        Sites   = @($Sites)
-        Domains = @(Get-DomainsToBlock $Sites)
-    })
-}
+function New-ShortId { [Guid]::NewGuid().ToString('N').Substring(0, 10) }
 
 # ---------------------------------------------------------------------------
 # Hosts file
@@ -244,8 +216,8 @@ function Install-Enforcer {
     $action = New-ScheduledTaskAction -Execute $psExe -Argument (
         "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$InstalledPs`" -Enforce")
 
-    # Every minute, every day, plus at boot and logon. The task deletes itself once there
-    # is nothing left to block and the computer isn't linked to a web account.
+    # Every minute, every day, plus at boot and logon. The task deletes itself once no
+    # session is left to finish and no schedule is on.
     $triggers = @(
         (New-ScheduledTaskTrigger -Daily -At (Get-Date).Date `
             -RepetitionInterval (New-TimeSpan -Minutes 1) -RepetitionDuration (New-TimeSpan -Days 1)),
@@ -267,170 +239,346 @@ function Uninstall-Enforcer {
 }
 
 # ---------------------------------------------------------------------------
-# Core actions
+# Tamper-resistant clock
 # ---------------------------------------------------------------------------
-function Get-NowUnix([int64]$Offset = 0) { [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() + $Offset }
-function ConvertFrom-Unix([int64]$Unix) { [DateTimeOffset]::FromUnixTimeSeconds($Unix).UtcDateTime }
+# Block times are measured with the uptime counter, which changing the Windows clock
+# doesn't affect. Setting the clock forward therefore doesn't end a block early.
+# Small differences (normal clock sync) are absorbed at most once an hour; after a
+# reboot the wall clock is trusted again, but time never moves backwards.
+function Get-UptimeMs {
+    $t = [int64][Environment]::TickCount
+    if ($t -lt 0) { $t += 4294967296 }
+    return $t
+}
+
+function Get-TrustedNowUnix([switch]$NoSave) {
+    $wall = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+    $tick = Get-UptimeMs
+    $c = Read-Json $ClockFile
+    if ($c -and $null -ne $c.BaseUnix -and $null -ne $c.BaseTick -and $tick -ge [int64]$c.BaseTick) {
+        $baseUnix = [int64]$c.BaseUnix; $baseTick = [int64]$c.BaseTick; $rebased = [int64]$c.RebasedUnix
+        $trusted = $baseUnix + [int64][Math]::Floor(($tick - $baseTick) / 1000)
+        if ([Math]::Abs($wall - $trusted) -le 30 -and ($trusted - $rebased) -ge 3600) {
+            $baseUnix = $wall; $baseTick = $tick; $rebased = $wall; $trusted = $wall
+        }
+    } else {
+        # First run, or rebooted since the last check.
+        $last = if ($c -and $null -ne $c.LastUnix) { [int64]$c.LastUnix } else { 0 }
+        $trusted = [Math]::Max($wall, $last)
+        $baseUnix = $trusted; $baseTick = $tick; $rebased = $trusted
+    }
+    if (-not $NoSave) {
+        try { Write-Json $ClockFile ([ordered]@{ BaseUnix = $baseUnix; BaseTick = $baseTick; RebasedUnix = $rebased; LastUnix = $trusted }) } catch { }
+    }
+    return [int64]$trusted
+}
+
+function ConvertTo-LocalTime([int64]$Unix) { [DateTimeOffset]::FromUnixTimeSeconds($Unix).LocalDateTime }
 
 # ---------------------------------------------------------------------------
-# Web account link and sync
+# Lists and schedules (config.json)
 # ---------------------------------------------------------------------------
-function Get-Link {
-    $l = Read-Json $LinkFile
-    if ($l -and $l.Server -and $l.Token) { return $l }
-    return $null
+function ConvertTo-Sites($Items) {
+    @($Items | ForEach-Object { ConvertTo-Domain ([string]$_) } | Where-Object { $_ } | Sort-Object -Unique)
 }
 
-function Get-Synced {
-    $s = Read-Json $SyncFile
-    if ($s) { return $s }
-    return [pscustomobject]@{ LastSyncUnix = 0; LastTryUnix = 0; PollSeconds = 60; OffsetSeconds = 0; Blocks = @(); Error = $null; DeviceName = $null }
-}
-
-function Get-ApiError($ErrorRecord) {
-    try {
-        $body = $ErrorRecord.ErrorDetails.Message | ConvertFrom-Json
-        if ($body.error) { return [string]$body.error }
-    } catch { }
-    return $ErrorRecord.Exception.Message
-}
-
-function Invoke-Api([string]$BaseUrl, [string]$Path, $Body, [string]$Token, [int]$Timeout = 60) {
-    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-    $headers = @{}
-    if ($Token) { $headers['Authorization'] = "Bearer $Token" }
-    $json = $Body | ConvertTo-Json -Depth 5 -Compress
-    Invoke-RestMethod -Method Post -Uri ($BaseUrl.TrimEnd('/') + $Path) -Headers $headers -UseBasicParsing `
-        -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($json)) -TimeoutSec $Timeout
-}
-
-function Connect-Account([string]$BaseUrl, [string]$LinkCode) {
-    $BaseUrl = $BaseUrl.Trim().TrimEnd('/')
-    if ($BaseUrl -notmatch '^https?://') { $BaseUrl = "https://$BaseUrl" }
-    # A free Render server can take a minute to wake up, hence the long timeout.
-    $r = Invoke-Api $BaseUrl '/api/device/pair' @{
-        code = $LinkCode.Trim(); hostname = $env:COMPUTERNAME; os = [Environment]::OSVersion.VersionString
-    } $null 120
-    Write-Json $LinkFile ([ordered]@{ Server = $BaseUrl; Token = $r.token; DeviceId = $r.deviceId; Name = $r.name; Account = $r.account })
-    if (Test-Path $SyncFile) { Remove-Item $SyncFile -Force }
-    Invoke-Sync -Force | Out-Null
-    Invoke-Enforce
-    Install-Enforcer
-    Write-Log "Linked to $BaseUrl as '$($r.name)' ($($r.account))."
-    return $r
-}
-
-function Invoke-Sync([switch]$Force) {
-    $link = Get-Link
-    if (-not $link) { return $false }
-    $synced = Get-Synced
-    $now = Get-NowUnix
-    $poll = [Math]::Max(30, [int]$synced.PollSeconds)
-    if (-not $Force -and ($now - [int64]$synced.LastTryUnix) -lt ($poll - 10)) { return $false }
-    $cached = @($synced.Blocks | Where-Object { $_ })
-    try {
-        $r = Invoke-Api $link.Server '/api/device/sync' @{
-            hostname = $env:COMPUTERNAME; version = $ClientVersion; blockingCount = (Get-EffectiveBlock).Domains.Count
-        } $link.Token 90
-        # Judge block times by the server's clock, so moving the PC clock forward doesn't end them early.
-        $offset = [int64]$r.now - (Get-NowUnix)
-        $ids = @($r.blocks | ForEach-Object { $_.id })
-        # Fail closed: a locked block the server stops listing (lost data, removed device) still runs to its end.
-        $keep = @($cached | Where-Object { $_.locked -and ($ids -notcontains $_.id) -and [int64]$_.endUnix -gt ($now + $offset) })
-        Write-Json $SyncFile ([ordered]@{
-            LastSyncUnix = $now; LastTryUnix = $now; PollSeconds = [int]$r.pollSeconds; OffsetSeconds = $offset
-            Blocks = @(@($r.blocks) + $keep); Error = $null; DeviceName = [string]$r.device.name
+function Get-Config {
+    $c = Read-Json $ConfigFile
+    $cfg = [pscustomobject]@{ Lists = @(); Schedules = @(); Hours = 1; Minutes = 0; LastListIds = @(); Locked = $true }
+    if (-not $c) {
+        $cfg.Lists = @($PresetLists | ForEach-Object { [pscustomobject]@{ Id = (New-ShortId); Name = $_.Name; Sites = @($_.Sites | Sort-Object) } })
+        return $cfg
+    }
+    if ($c.Lists) {
+        $cfg.Lists = @($c.Lists | ForEach-Object { [pscustomobject]@{ Id = [string]$_.Id; Name = [string]$_.Name; Sites = @(ConvertTo-Sites $_.Sites) } })
+    } else {
+        # Version 1 kept a single site list: keep it, and add the presets.
+        $cfg.Lists = @($PresetLists | ForEach-Object { [pscustomobject]@{ Id = (New-ShortId); Name = $_.Name; Sites = @($_.Sites | Sort-Object) } })
+        if ($c.Sites) { $cfg.Lists = @([pscustomobject]@{ Id = (New-ShortId); Name = 'My sites'; Sites = @(ConvertTo-Sites $c.Sites) }) + $cfg.Lists }
+    }
+    if ($c.Schedules) {
+        $cfg.Schedules = @($c.Schedules | ForEach-Object {
+            [pscustomobject]@{
+                Id = [string]$_.Id; Name = [string]$_.Name; Days = @($_.Days | ForEach-Object { [int]$_ })
+                Start = [string]$_.Start; End = [string]$_.End; ListIds = @($_.ListIds | ForEach-Object { [string]$_ })
+                Locked = [bool]$_.Locked; Enabled = [bool]$_.Enabled
+            }
         })
-        return $true
-    } catch {
-        $msg = Get-ApiError $_
-        $status = 0
-        try { $status = [int]$_.Exception.Response.StatusCode } catch { }
-        if ($status -eq 401) { $cached = @($cached | Where-Object { $_.locked }) }   # unlinked on the web: keep only locked blocks
-        Write-Json $SyncFile ([ordered]@{
-            LastSyncUnix = [int64]$synced.LastSyncUnix; LastTryUnix = $now; PollSeconds = $poll
-            OffsetSeconds = [int64]$synced.OffsetSeconds; Blocks = $cached; Error = $msg; DeviceName = $synced.DeviceName
-        })
-        Write-Log "Sync failed: $msg"
-        return $false
+    }
+    if ($null -ne $c.Hours)   { $cfg.Hours = [int]$c.Hours }
+    if ($null -ne $c.Minutes) { $cfg.Minutes = [int]$c.Minutes }
+    if ($null -ne $c.Locked)  { $cfg.Locked = [bool]$c.Locked }
+    if ($c.LastListIds)       { $cfg.LastListIds = @($c.LastListIds | ForEach-Object { [string]$_ }) }
+    return $cfg
+}
+
+function Save-Config($Cfg) {
+    Write-Json $ConfigFile ([ordered]@{
+        Version = 2; Lists = @($Cfg.Lists); Schedules = @($Cfg.Schedules)
+        Hours = $Cfg.Hours; Minutes = $Cfg.Minutes; Locked = $Cfg.Locked; LastListIds = @($Cfg.LastListIds)
+    })
+}
+
+function Get-ListSites($Cfg, [string[]]$ListIds) {
+    @($Cfg.Lists | Where-Object { $ListIds -contains $_.Id } | ForEach-Object { $_.Sites } | Where-Object { $_ } | Sort-Object -Unique)
+}
+
+# Occurrences of a weekly schedule from the day before $FromLocal to $Days days after.
+function Get-ScheduleWindows($Schedule, [DateTime]$FromLocal, [int]$Days = 7) {
+    $st = [TimeSpan]::Parse($Schedule.Start)
+    $en = [TimeSpan]::Parse($Schedule.End)
+    for ($i = -1; $i -le $Days; $i++) {
+        $d = $FromLocal.Date.AddDays($i)
+        if (@($Schedule.Days) -notcontains [int]$d.DayOfWeek) { continue }
+        $s = $d + $st
+        $e = $d + $en
+        if ($en -le $st) { $e = $e.AddDays(1) }   # overnight, e.g. 22:00 to 06:00
+        [pscustomobject]@{ Start = $s; End = $e }
     }
 }
 
-# ---------------------------------------------------------------------------
-# What to block right now: the local session plus synced blocks
-# ---------------------------------------------------------------------------
-function Get-EffectiveBlock {
-    $sites  = New-Object System.Collections.Generic.List[string]
-    $active = New-Object System.Collections.Generic.List[object]
-    $local  = Get-Session
-    if ($local -and $local.Active) {
-        $sites.AddRange([string[]]@($local.Sites))
-        $active.Add([pscustomobject]@{ Name = 'Started on this PC'; EndUtc = $local.EndUtc; Locked = $true; Count = $local.Sites.Count })
+function Test-ScheduleRunning($Schedule, [DateTime]$NowLocal) {
+    if (-not $Schedule.Enabled) { return $false }
+    foreach ($w in @(Get-ScheduleWindows $Schedule $NowLocal 0)) {
+        if ($w.Start -le $NowLocal -and $NowLocal -lt $w.End) { return $true }
     }
-    $synced = Get-Synced
-    $offset = [int64]$synced.OffsetSeconds
-    $now    = Get-NowUnix $offset
-    $future = 0
-    $next   = $null
-    foreach ($b in @($synced.Blocks)) {
-        if (-not $b) { continue }
-        $start = [int64]$b.startUnix; $end = [int64]$b.endUnix
-        if ($end -le $now) { continue }
-        $future++
-        if ($start -le $now) {
-            $sites.AddRange([string[]]@($b.sites))
+    return $false
+}
+
+# A locked schedule can't be changed while running, and its lists can gain sites but not lose them.
+function Test-ScheduleLocked($Schedule, [DateTime]$NowLocal) { $Schedule.Locked -and (Test-ScheduleRunning $Schedule $NowLocal) }
+function Test-ListLocked($Cfg, [string]$ListId, [DateTime]$NowLocal) {
+    foreach ($s in @($Cfg.Schedules)) {
+        if (@($s.ListIds) -contains $ListId -and (Test-ScheduleLocked $s $NowLocal)) { return $true }
+    }
+    return $false
+}
+
+function Format-Days([int[]]$Days) {
+    $k = (@($Days | Sort-Object) -join ',')
+    if ($k -eq '1,2,3,4,5') { return 'Weekdays' }
+    if ($k -eq '0,6') { return 'Weekends' }
+    if (@($Days).Count -eq 7) { return 'Every day' }
+    return (@($Days | Sort-Object | ForEach-Object { $DayNames[$_] }) -join ' ')
+}
+
+# ---------------------------------------------------------------------------
+# Sessions (sessions.json)
+# ---------------------------------------------------------------------------
+function Get-Sessions {
+    $list = @()
+    $d = Read-Json $SessionsFile
+    if ($d -and $d.Sessions) {
+        $list = @($d.Sessions | ForEach-Object {
+            [pscustomobject]@{
+                Id = [string]$_.Id; Name = [string]$_.Name; Sites = @($_.Sites)
+                StartUnix = [int64]$_.StartUnix; EndUnix = [int64]$_.EndUnix; Locked = [bool]$_.Locked
+            }
+        })
+    }
+    $old = Read-Json $OldStateFile   # version 1: a single locked session
+    if ($old -and $old.EndUnix) {
+        $list += [pscustomobject]@{ Id = 'v1'; Name = 'Session'; Sites = @($old.Sites); StartUnix = 0; EndUnix = [int64]$old.EndUnix; Locked = $true }
+    }
+    return $list
+}
+
+function Save-Sessions($Sessions, [int64]$NowUnix) {
+    $keep = @($Sessions | Where-Object { $_.EndUnix -gt $NowUnix - 86400 })
+    Write-Json $SessionsFile ([ordered]@{ Sessions = $keep })
+    if (Test-Path $OldStateFile) { Remove-Item $OldStateFile -Force }
+}
+
+# ---------------------------------------------------------------------------
+# What to block right now
+# ---------------------------------------------------------------------------
+function Get-EffectiveBlock([int64]$NowUnix = 0) {
+    if (-not $NowUnix) { $NowUnix = Get-TrustedNowUnix -NoSave }
+    $nowLocal = ConvertTo-LocalTime $NowUnix
+    $cfg      = Get-Config
+    $sites    = New-Object System.Collections.Generic.List[string]
+    $active   = New-Object System.Collections.Generic.List[object]
+    $next     = $null
+
+    foreach ($s in @(Get-Sessions)) {
+        if ($s.StartUnix -le $NowUnix -and $NowUnix -lt $s.EndUnix) {
+            $sites.AddRange([string[]]@($s.Sites))
             $active.Add([pscustomobject]@{
-                Name = [string]$b.name; EndUtc = (ConvertFrom-Unix ($end - $offset)); Locked = [bool]$b.locked; Count = @($b.sites).Count
+                Kind = 'Session'; Id = $s.Id; Name = $s.Name; Count = @($s.Sites).Count
+                EndLocal = (ConvertTo-LocalTime $s.EndUnix); Locked = $s.Locked
             })
-        } elseif (-not $next -or $start -lt $next.StartUnix) {
-            $next = [pscustomobject]@{ Name = [string]$b.name; StartUnix = $start; StartUtc = (ConvertFrom-Unix ($start - $offset)) }
+        } elseif ($s.StartUnix -gt $NowUnix) {
+            $st = ConvertTo-LocalTime $s.StartUnix
+            if (-not $next -or $st -lt $next.StartLocal) { $next = [pscustomobject]@{ Name = $s.Name; StartLocal = $st } }
         }
     }
-    $uniqueSites = @($sites | Where-Object { $_ } | Sort-Object -Unique)
-    $endUtc = $null
-    foreach ($a in $active) { if (-not $endUtc -or $a.EndUtc -gt $endUtc) { $endUtc = $a.EndUtc } }
-    [pscustomobject]@{
-        Sites         = $uniqueSites
-        Domains       = @(if ($uniqueSites.Count) { Get-DomainsToBlock $uniqueSites })
-        Active        = $active.ToArray()
-        EndUtc        = $endUtc
-        Next          = $next
-        FutureSynced  = $future
+    foreach ($sch in @($cfg.Schedules)) {
+        if (-not $sch.Enabled) { continue }
+        $schSites = @(Get-ListSites $cfg $sch.ListIds)
+        if ($schSites.Count -eq 0) { continue }
+        foreach ($w in @(Get-ScheduleWindows $sch $nowLocal 7)) {
+            if ($w.Start -le $nowLocal -and $nowLocal -lt $w.End) {
+                $sites.AddRange([string[]]$schSites)
+                $active.Add([pscustomobject]@{
+                    Kind = 'Schedule'; Id = $sch.Id; Name = $sch.Name; Count = $schSites.Count; EndLocal = $w.End; Locked = $sch.Locked
+                })
+            } elseif ($w.Start -gt $nowLocal -and (-not $next -or $w.Start -lt $next.StartLocal)) {
+                $next = [pscustomobject]@{ Name = $sch.Name; StartLocal = $w.Start }
+            }
+        }
     }
+    $unique = @($sites | Where-Object { $_ } | Sort-Object -Unique)
+    $end = $null
+    foreach ($a in $active) { if (-not $end -or $a.EndLocal -gt $end) { $end = $a.EndLocal } }
+    [pscustomobject]@{
+        NowUnix  = $NowUnix
+        NowLocal = $nowLocal
+        Sites    = $unique
+        Domains  = @(if ($unique.Count) { Get-DomainsToBlock $unique })
+        Active   = $active.ToArray()
+        EndLocal = $end
+        Next     = $next
+    }
+}
+
+# The task is only needed while there's a session to finish or a schedule to run.
+function Test-NeedsEnforcer([int64]$NowUnix) {
+    if (@(Get-Sessions | Where-Object { $_.EndUnix -gt $NowUnix }).Count) { return $true }
+    $cfg = Get-Config
+    return [bool]@($cfg.Schedules | Where-Object { $_.Enabled -and @(Get-ListSites $cfg $_.ListIds).Count }).Count
 }
 
 function Invoke-Enforce {
-    $local = Get-Session
-    if ($local -and -not $local.Active -and (Test-Path $StateFile)) { Remove-Item $StateFile -Force }
-    $eff = Get-EffectiveBlock
+    $now = Get-TrustedNowUnix
+    $sessions = @(Get-Sessions)
+    if ((Test-Path $OldStateFile) -or @($sessions | Where-Object { $_.EndUnix -le $now - 86400 }).Count) {
+        Save-Sessions $sessions $now
+    }
+    $eff = Get-EffectiveBlock $now
     if ($eff.Domains.Count -gt 0) {
         if (Set-HostsBlock $eff.Domains) { Write-Log "Block applied: $($eff.Domains.Count) hostnames." }
     } elseif (Remove-HostsBlock) {
         Write-Log 'Nothing to block: block removed.'
     }
-    if (-not (Get-Link) -and $eff.Domains.Count -eq 0 -and $eff.FutureSynced -eq 0) {
-        Uninstall-Enforcer   # nothing left to do until the next session is started
-    }
     return $eff
 }
 
-function Start-BlockSession([string[]]$Sites, [TimeSpan]$Duration) {
-    # Starts a local session, or adds to the running one. A running session can be
-    # extended and given more sites, never shortened or relaxed.
-    $existing = Get-Session
-    $endUtc   = [DateTime]::UtcNow + $Duration
-    if ($existing -and $existing.Active) {
-        if ($existing.EndUtc -gt $endUtc) { $endUtc = $existing.EndUtc }
-        $Sites = @($existing.Sites) + @($Sites)
-    }
-    $Sites = @($Sites | ForEach-Object { ConvertTo-Domain $_ } | Where-Object { $_ } | Sort-Object -Unique)
-    if ($Sites.Count -eq 0) { throw 'No valid websites in the list.' }
+# Called by the window after any change: make sure the task exists exactly when needed.
+function Sync-Enforcer {
+    $now  = Get-TrustedNowUnix
+    $task = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+    if (Test-NeedsEnforcer $now) { if (-not $task) { Install-Enforcer } }
+    elseif ($task) { Uninstall-Enforcer }
+}
 
-    Save-Session $endUtc $Sites
+# ---------------------------------------------------------------------------
+# Actions used by the window
+# ---------------------------------------------------------------------------
+function Start-BlockSession([string[]]$ListIds, [string]$ExtraSites, [int]$Minutes, [bool]$Locked) {
+    if ($Minutes -lt 1) { throw 'Pick a length of at least 1 minute.' }
+    $cfg   = Get-Config
+    $extra = @(ConvertTo-Sites ($ExtraSites -split '[\s,;]+'))
+    $sites = @(@(Get-ListSites $cfg $ListIds) + $extra | Sort-Object -Unique)
+    if ($sites.Count -eq 0) { throw 'Pick at least one list (with sites in it) or type a site.' }
+    $names = @($cfg.Lists | Where-Object { $ListIds -contains $_.Id } | ForEach-Object { $_.Name })
+    if ($extra.Count) { $names += 'extra sites' }
+    $now = Get-TrustedNowUnix
+    $sessions = @(Get-Sessions) + [pscustomobject]@{
+        Id = (New-ShortId); Name = ($names -join ' + '); Sites = $sites
+        StartUnix = $now; EndUnix = $now + 60 * [int64]$Minutes; Locked = $Locked
+    }
+    Save-Sessions $sessions $now
     Invoke-Enforce | Out-Null
-    Install-Enforcer
-    Write-Log "Local session started/extended: $($Sites.Count) sites until $($endUtc.ToString('u'))."
-    return Get-Session
+    Sync-Enforcer
+    Write-Log "Session started: $($sites.Count) sites for $Minutes min$(if ($Locked) { ', locked' })."
+}
+
+function Update-Session([string]$Id, [int]$AddMinutes, [switch]$Stop) {
+    $now = Get-TrustedNowUnix
+    $sessions = @(Get-Sessions)
+    $s = $sessions | Where-Object { $_.Id -eq $Id } | Select-Object -First 1
+    if (-not $s -or $s.EndUnix -le $now) { throw 'That session has already ended.' }
+    if ($Stop) {
+        if ($s.Locked) { throw 'This session is locked. It ends on its own when the time runs out.' }
+        $s.EndUnix = $now
+    } else {
+        $s.EndUnix += 60 * [int64]$AddMinutes
+    }
+    Save-Sessions $sessions $now
+    Invoke-Enforce | Out-Null
+    Sync-Enforcer
+}
+
+function Save-BlockList([string]$Id, [string]$Name, [string]$SitesText) {
+    $cfg = Get-Config
+    $nowLocal = ConvertTo-LocalTime (Get-TrustedNowUnix)
+    $lines = @($SitesText -split '[\r\n,;]+' | ForEach-Object { $_.Trim() } | Where-Object { $_ -and $_ -notmatch '^#' })
+    $sites = @(ConvertTo-Sites $lines)
+    $bad   = @($lines | Where-Object { -not (ConvertTo-Domain $_) })
+    if (-not $Name.Trim()) { $Name = 'Untitled list' }
+    $list = $cfg.Lists | Where-Object { $_.Id -eq $Id } | Select-Object -First 1
+    if ($list) {
+        if (Test-ListLocked $cfg $list.Id $nowLocal) {
+            $removed = @($list.Sites | Where-Object { $sites -notcontains $_ })
+            if ($removed.Count) { throw "A locked schedule is using this list right now, so sites can't be removed until it ends: $($removed -join ', ')" }
+        }
+        $list.Name = $Name.Trim(); $list.Sites = $sites
+    } else {
+        $list = [pscustomobject]@{ Id = (New-ShortId); Name = $Name.Trim(); Sites = $sites }
+        $cfg.Lists = @($cfg.Lists) + $list
+    }
+    Save-Config $cfg
+    Invoke-Enforce | Out-Null
+    Sync-Enforcer
+    return [pscustomobject]@{ Id = $list.Id; Invalid = $bad }
+}
+
+function Remove-BlockList([string]$Id) {
+    $cfg = Get-Config
+    if (Test-ListLocked $cfg $Id (ConvertTo-LocalTime (Get-TrustedNowUnix))) { throw 'A locked schedule is using this list right now.' }
+    $cfg.Lists = @($cfg.Lists | Where-Object { $_.Id -ne $Id })
+    foreach ($s in @($cfg.Schedules)) { $s.ListIds = @($s.ListIds | Where-Object { $_ -ne $Id }) }
+    Save-Config $cfg
+    Invoke-Enforce | Out-Null
+    Sync-Enforcer
+}
+
+function Save-BlockSchedule([string]$Id, [string]$Name, [int[]]$Days, [string]$Start, [string]$End, [string[]]$ListIds, [bool]$Locked, [bool]$Enabled) {
+    if (@($Days).Count -eq 0) { throw 'Pick at least one day.' }
+    if ($Start -notmatch '^\d{1,2}:\d{2}$' -or $End -notmatch '^\d{1,2}:\d{2}$') { throw 'Times must look like 09:00.' }
+    if ([TimeSpan]::Parse($Start) -eq [TimeSpan]::Parse($End)) { throw "Start and end can't be the same time." }
+    if (@($ListIds).Count -eq 0) { throw 'Pick at least one list.' }
+    $cfg = Get-Config
+    $nowLocal = ConvertTo-LocalTime (Get-TrustedNowUnix)
+    $sch = $cfg.Schedules | Where-Object { $_.Id -eq $Id } | Select-Object -First 1
+    if ($sch -and (Test-ScheduleLocked $sch $nowLocal)) { throw "This schedule is locked and running. You can change it after it ends." }
+    $values = @{
+        Name = $(if ($Name.Trim()) { $Name.Trim() } else { 'Schedule' }); Days = @($Days | Sort-Object -Unique)
+        Start = $Start; End = $End; ListIds = @($ListIds); Locked = $Locked; Enabled = $Enabled
+    }
+    if ($sch) { foreach ($k in $values.Keys) { $sch.$k = $values[$k] } }
+    else {
+        $o = [ordered]@{ Id = (New-ShortId) }
+        foreach ($k in 'Name', 'Days', 'Start', 'End', 'ListIds', 'Locked', 'Enabled') { $o[$k] = $values[$k] }
+        $sch = [pscustomobject]$o
+        $cfg.Schedules = @($cfg.Schedules) + $sch
+    }
+    Save-Config $cfg
+    Invoke-Enforce | Out-Null
+    Sync-Enforcer
+    return $sch.Id
+}
+
+function Remove-BlockSchedule([string]$Id) {
+    $cfg = Get-Config
+    $sch = $cfg.Schedules | Where-Object { $_.Id -eq $Id } | Select-Object -First 1
+    if ($sch -and (Test-ScheduleLocked $sch (ConvertTo-LocalTime (Get-TrustedNowUnix)))) {
+        throw "This schedule is locked and running. You can delete it after it ends."
+    }
+    $cfg.Schedules = @($cfg.Schedules | Where-Object { $_.Id -ne $Id })
+    Save-Config $cfg
+    Invoke-Enforce | Out-Null
+    Sync-Enforcer
 }
 
 function Format-Remaining([TimeSpan]$t) {
@@ -443,31 +591,24 @@ function Format-Remaining([TimeSpan]$t) {
 # Non-GUI entry points
 # ---------------------------------------------------------------------------
 if ($Enforce) {
-    try { Invoke-Sync | Out-Null } catch { Write-Log "Sync error: $($_.Exception.Message)" }
-    try { Invoke-Enforce | Out-Null } catch { Write-Log "ERROR: $($_.Exception.Message)"; exit 1 }
+    try {
+        Invoke-Enforce | Out-Null
+        if (-not (Test-NeedsEnforcer (Get-TrustedNowUnix -NoSave))) {
+            Uninstall-Enforcer   # nothing left to finish and no schedules
+            Write-Log 'Nothing left to enforce: task removed.'
+        }
+    } catch { Write-Log "ERROR: $($_.Exception.Message)"; exit 1 }
     exit 0
 }
 
 if ($Status) {
-    $eff  = Get-EffectiveBlock
-    $link = Get-Link
-    if ($link) { "Linked to $($link.Server) as '$($link.Name)' ($($link.Account))." } else { 'Not linked to a web account.' }
+    $eff = Get-EffectiveBlock
     if ($eff.Active.Count) {
-        "Blocking $($eff.Sites.Count) sites until $($eff.EndUtc.ToLocalTime()) ($(Format-Remaining ($eff.EndUtc - [DateTime]::UtcNow)) left):"
-        foreach ($a in $eff.Active) { "  $($a.Name): $($a.Count) sites until $($a.EndUtc.ToLocalTime())$(if ($a.Locked) { ' (locked)' })" }
+        "Blocking $($eff.Sites.Count) sites until $($eff.EndLocal) ($(Format-Remaining ($eff.EndLocal - $eff.NowLocal)) left):"
+        foreach ($a in $eff.Active) { "  $($a.Kind) '$($a.Name)': $($a.Count) sites until $($a.EndLocal)$(if ($a.Locked) { ' (locked)' })" }
         $eff.Sites | ForEach-Object { "    $_" }
     } else { 'Nothing blocked right now.' }
-    if ($eff.Next) { "Next: $($eff.Next.Name) at $($eff.Next.StartUtc.ToLocalTime())" }
-    exit 0
-}
-
-if ($Link) {
-    if (-not (Test-IsAdmin)) { Write-Error 'Run this from an administrator PowerShell.'; exit 1 }
-    if (-not $Server -or -not $Code) { Write-Error 'Usage: FreedomBlocker.ps1 -Link -Server https://your-app.onrender.com -Code ABCD-EFGH'; exit 1 }
-    try {
-        $r = Connect-Account $Server $Code
-        "Linked as '$($r.name)' to $($r.account)."
-    } catch { Write-Error "Linking failed: $(Get-ApiError $_)"; exit 1 }
+    if ($eff.Next) { "Next: '$($eff.Next.Name)' at $($eff.Next.StartLocal)" }
     exit 0
 }
 
@@ -482,241 +623,339 @@ if (-not (Test-IsAdmin)) {
     exit
 }
 
-# Repair state: re-create the task if it was deleted while something still needs enforcing.
-$eff0 = Get-EffectiveBlock
-if (((Get-Link) -or $eff0.Domains.Count -gt 0 -or $eff0.FutureSynced -gt 0) -and
-    -not (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue)) {
-    Install-Enforcer
-}
+# Repair: apply what's due now, and put the task back if it was deleted while needed.
 Invoke-Enforce | Out-Null
+Sync-Enforcer
+# Keep the task's copy of this script current, in case this is a newer version.
+if ((Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) -and $PSCommandPath -and $PSCommandPath -ne $InstalledPs) {
+    try { Copy-Item -Path $PSCommandPath -Destination $InstalledPs -Force } catch { }
+}
 
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
-Add-Type -AssemblyName Microsoft.VisualBasic
 [System.Windows.Forms.Application]::EnableVisualStyles()
-
-# A download from the web app carries pairing.json, so it links itself on first run.
-$pairingFile = if ($PSScriptRoot) { Join-Path $PSScriptRoot 'pairing.json' } else { $null }
-if ($pairingFile -and (Test-Path $pairingFile) -and -not (Get-Link)) {
-    $pairing = Read-Json $pairingFile
-    if ($pairing -and $pairing.server -and $pairing.code) {
-        try {
-            $r = Connect-Account $pairing.server $pairing.code
-            Remove-Item $pairingFile -Force -ErrorAction SilentlyContinue
-            [System.Windows.Forms.MessageBox]::Show(
-                "This PC is linked to $($r.account) as '$($r.name)'.`n`nSessions and schedules you start in the web app now block sites here.",
-                $AppName, 'OK', 'Information') | Out-Null
-        } catch {
-            [System.Windows.Forms.MessageBox]::Show(
-                "Couldn't link to your web account:`n`n$(Get-ApiError $_)`n`nYou can try again with 'Link to web account'.",
-                $AppName, 'OK', 'Warning') | Out-Null
-        }
-    }
-}
-
-$config = Read-Json $ConfigFile
-$savedSites = if ($config -and $config.Sites) { @($config.Sites) } else { $DefaultSites }
-$savedHours = if ($config -and $null -ne $config.Hours) { [int]$config.Hours } else { 1 }
-$savedMins  = if ($config -and $null -ne $config.Minutes) { [int]$config.Minutes } else { 0 }
 
 $font     = New-Object System.Drawing.Font('Segoe UI', 10)
 $boldFont = New-Object System.Drawing.Font('Segoe UI', 11, [System.Drawing.FontStyle]::Bold)
+$red      = [System.Drawing.Color]::Firebrick
+$green    = [System.Drawing.Color]::SeaGreen
+$grey     = [System.Drawing.Color]::DimGray
 
-function New-Label($text, $x, $y, $w = 0, $h = 0) {
-    $l = New-Object System.Windows.Forms.Label
-    $l.Text = $text
-    $l.Location = New-Object System.Drawing.Point($x, $y)
-    if ($w) { $l.Size = New-Object System.Drawing.Size($w, $h) } else { $l.AutoSize = $true }
-    $form.Controls.Add($l)
-    return $l
+function Show-Message([string]$Text, [string]$Icon = 'Information') {
+    [System.Windows.Forms.MessageBox]::Show($Text, $AppName, 'OK', $Icon) | Out-Null
 }
-function New-Button($text, $x, $y, $w, $h) {
-    $b = New-Object System.Windows.Forms.Button
-    $b.Text = $text
-    $b.Location = New-Object System.Drawing.Point($x, $y)
-    $b.Size = New-Object System.Drawing.Size($w, $h)
-    $form.Controls.Add($b)
-    return $b
+function Confirm-Action([string]$Text) {
+    [System.Windows.Forms.MessageBox]::Show($Text, $AppName, 'OKCancel', 'Question') -eq 'OK'
+}
+function Add-Control($Parent, $Control, $X, $Y, $W = 0, $H = 0) {
+    $Control.Location = New-Object System.Drawing.Point($X, $Y)
+    if ($W) { $Control.Size = New-Object System.Drawing.Size($W, $H) } else { $Control.AutoSize = $true }
+    $Parent.Controls.Add($Control)
+    return $Control
+}
+function New-Ctl([string]$Type, [string]$Text = '') {
+    $c = New-Object "System.Windows.Forms.$Type"
+    if ($Text) { $c.Text = $Text }
+    return $c
+}
+# Runs an action; shows its error in a message box instead of crashing the window.
+function Invoke-Safely([scriptblock]$Action) {
+    try {
+        $form.Cursor = 'WaitCursor'
+        & $Action
+        return $true
+    } catch {
+        Show-Message $_.Exception.Message 'Warning'
+        return $false
+    } finally { $form.Cursor = 'Default' }
 }
 
 $form = New-Object System.Windows.Forms.Form
 $form.Text = $AppName
-$form.ClientSize = New-Object System.Drawing.Size(440, 660)
+$form.ClientSize = New-Object System.Drawing.Size(540, 640)
 $form.StartPosition = 'CenterScreen'
 $form.FormBorderStyle = 'FixedSingle'
 $form.MaximizeBox = $false
 $form.Font = $font
 
-$status = New-Label '' 16 12 408 76
+$status = Add-Control $form (New-Ctl Label) 14 10 512 66
 $status.Font = $boldFont
 
-$sitesLabel = New-Label 'Websites to block (one per line):' 16 94
+$tabs = Add-Control $form (New-Ctl TabControl) 10 80 520 550
+$tabBlock = New-Ctl TabPage 'Block'
+$tabLists = New-Ctl TabPage 'Lists'
+$tabSched = New-Ctl TabPage 'Schedules'
+$tabs.TabPages.AddRange(@($tabBlock, $tabLists, $tabSched))
 
-$sitesBox = New-Object System.Windows.Forms.TextBox
-$sitesBox.Multiline = $true
-$sitesBox.ScrollBars = 'Vertical'
-$sitesBox.AcceptsReturn = $true
-$sitesBox.Location = New-Object System.Drawing.Point(16, 118)
-$sitesBox.Size = New-Object System.Drawing.Size(408, 230)
-$sitesBox.Text = ($savedSites -join "`r`n")
-$form.Controls.Add($sitesBox)
+# ---------------------------------------------------------------- Block tab
+Add-Control $tabBlock (New-Ctl Label 'Running now:') 10 10 | Out-Null
+$activeBox = Add-Control $tabBlock (New-Ctl ListBox) 10 32 490 92
+$stopBtn   = Add-Control $tabBlock (New-Ctl Button 'Stop') 10 128 90 30
+$plus15Btn = Add-Control $tabBlock (New-Ctl Button '+15 min') 106 128 90 30
+$plus60Btn = Add-Control $tabBlock (New-Ctl Button '+1 hour') 202 128 90 30
 
-New-Label 'Block for:' 16 364 | Out-Null
-$hours = New-Object System.Windows.Forms.NumericUpDown
-$hours.Location = New-Object System.Drawing.Point(96, 361)
-$hours.Size = New-Object System.Drawing.Size(64, 26)
+$sep1 = Add-Control $tabBlock (New-Ctl Label) 10 170 490 2
+$sep1.BorderStyle = 'Fixed3D'
+
+Add-Control $tabBlock (New-Ctl Label 'Start a session with these lists:') 10 180 | Out-Null
+$blockLists = Add-Control $tabBlock (New-Ctl CheckedListBox) 10 204 490 140
+$blockLists.CheckOnClick = $true
+Add-Control $tabBlock (New-Ctl Label 'Extra sites (optional):') 10 352 | Out-Null
+$extraBox = Add-Control $tabBlock (New-Ctl TextBox) 160 349 340 26
+
+Add-Control $tabBlock (New-Ctl Label 'Block for:') 10 388 | Out-Null
+$hours = Add-Control $tabBlock (New-Ctl NumericUpDown) 90 385 60 26
 $hours.Minimum = 0; $hours.Maximum = 720
-$hours.Value = [Math]::Min([Math]::Max($savedHours, 0), 720)
-$form.Controls.Add($hours)
-New-Label 'hours' 164 364 | Out-Null
-$mins = New-Object System.Windows.Forms.NumericUpDown
-$mins.Location = New-Object System.Drawing.Point(220, 361)
-$mins.Size = New-Object System.Drawing.Size(64, 26)
+Add-Control $tabBlock (New-Ctl Label 'hours') 154 388 | Out-Null
+$mins = Add-Control $tabBlock (New-Ctl NumericUpDown) 205 385 60 26
 $mins.Minimum = 0; $mins.Maximum = 59; $mins.Increment = 5
-$mins.Value = [Math]::Min([Math]::Max($savedMins, 0), 59)
-$form.Controls.Add($mins)
-New-Label 'minutes' 288 364 | Out-Null
+Add-Control $tabBlock (New-Ctl Label 'minutes') 269 388 | Out-Null
 
-$startBtn = New-Button 'Start blocking' 16 402 408 44
+$lockedBox = Add-Control $tabBlock (New-Ctl CheckBox "Locked: can't be stopped early, only extended") 10 420
+$startBtn  = Add-Control $tabBlock (New-Ctl Button 'Start blocking') 10 452 490 44
 $startBtn.Font = $boldFont
 
-$note = New-Label ("Blocks every browser and app. A session started here can be extended or given " +
-                   "more sites, but not shortened or cancelled - rebooting won't end it.") 16 454 408 44
-$note.ForeColor = [System.Drawing.Color]::DimGray
+# ---------------------------------------------------------------- Lists tab
+$listsBox  = Add-Control $tabLists (New-Ctl ListBox) 10 10 160 440
+$newListBtn = Add-Control $tabLists (New-Ctl Button 'New list') 10 458 160 32
+Add-Control $tabLists (New-Ctl Label 'Name:') 184 10 | Out-Null
+$listName  = Add-Control $tabLists (New-Ctl TextBox) 184 32 316 26
+Add-Control $tabLists (New-Ctl Label 'Sites, one per line:') 184 66 | Out-Null
+$listSites = Add-Control $tabLists (New-Ctl TextBox) 184 88 316 300
+$listSites.Multiline = $true; $listSites.ScrollBars = 'Vertical'; $listSites.AcceptsReturn = $true
+$listNote  = Add-Control $tabLists (New-Ctl Label) 184 392 316 58
+$listNote.ForeColor = $grey
+$saveListBtn = Add-Control $tabLists (New-Ctl Button 'Save') 184 458 100 32
+$delListBtn  = Add-Control $tabLists (New-Ctl Button 'Delete') 400 458 100 32
 
-$sep = New-Object System.Windows.Forms.Label
-$sep.BorderStyle = 'Fixed3D'
-$sep.Location = New-Object System.Drawing.Point(16, 508)
-$sep.Size = New-Object System.Drawing.Size(408, 2)
-$form.Controls.Add($sep)
+# ---------------------------------------------------------------- Schedules tab
+$schedBox  = Add-Control $tabSched (New-Ctl ListBox) 10 10 160 440
+$newSchedBtn = Add-Control $tabSched (New-Ctl Button 'New schedule') 10 458 160 32
+Add-Control $tabSched (New-Ctl Label 'Name:') 184 10 | Out-Null
+$schedName = Add-Control $tabSched (New-Ctl TextBox) 184 32 316 26
+Add-Control $tabSched (New-Ctl Label 'Days:') 184 66 | Out-Null
+$dayBoxes = @()
+for ($i = 0; $i -lt 7; $i++) {
+    $d = ($i + 1) % 7   # show Mon..Sun
+    $cb = Add-Control $tabSched (New-Ctl CheckBox $DayNames[$d]) (184 + ($i % 4) * 78) (88 + [Math]::Floor($i / 4) * 26)
+    $cb.Tag = $d
+    $dayBoxes += $cb
+}
+Add-Control $tabSched (New-Ctl Label 'From:') 184 148 | Out-Null
+$fromPicker = Add-Control $tabSched (New-Ctl DateTimePicker) 230 145 90 26
+Add-Control $tabSched (New-Ctl Label 'To:') 336 148 | Out-Null
+$toPicker = Add-Control $tabSched (New-Ctl DateTimePicker) 366 145 90 26
+foreach ($p in @($fromPicker, $toPicker)) { $p.Format = 'Custom'; $p.CustomFormat = 'HH:mm'; $p.ShowUpDown = $true }
+Add-Control $tabSched (New-Ctl Label 'Lists:') 184 180 | Out-Null
+$schedLists = Add-Control $tabSched (New-Ctl CheckedListBox) 184 202 316 150
+$schedLists.CheckOnClick = $true
+$schedLocked  = Add-Control $tabSched (New-Ctl CheckBox "Locked: can't be changed while it's running") 184 358
+$schedEnabled = Add-Control $tabSched (New-Ctl CheckBox 'On') 184 384
+$schedNote = Add-Control $tabSched (New-Ctl Label) 184 410 316 44
+$schedNote.ForeColor = $grey
+$saveSchedBtn = Add-Control $tabSched (New-Ctl Button 'Save') 184 458 100 32
+$delSchedBtn  = Add-Control $tabSched (New-Ctl Button 'Delete') 400 458 100 32
 
-$linkLabel = New-Label '' 16 518 408 70
-$linkBtn = New-Button '' 16 600 200 40
-$syncBtn = New-Button 'Sync now' 224 600 200 40
+# ---------------------------------------------------------------- state and refresh
+$script:cfg = Get-Config
+$script:activeItems = @()
+$script:activeSig = ''
+$script:editListId = $null
+$script:editSchedId = $null
 
-function Update-Ui {
+function Get-CheckedIds($Box, [string[]]$Ids) {
+    @(for ($i = 0; $i -lt $Box.Items.Count; $i++) { if ($Box.GetItemChecked($i)) { $Ids[$i] } })
+}
+function Fill-ListChecks($Box, [string[]]$Checked) {
+    $Box.Items.Clear()
+    foreach ($l in @($script:cfg.Lists)) {
+        [void]$Box.Items.Add("$($l.Name)  ($(@($l.Sites).Count))", ($Checked -contains $l.Id))
+    }
+}
+function Get-ListIds { @($script:cfg.Lists | ForEach-Object { $_.Id }) }
+
+function Refresh-Lists {
+    $script:cfg = Get-Config
+    $keepBlock = Get-CheckedIds $blockLists (Get-ListIds)
+    if ($blockLists.Items.Count -eq 0) { $keepBlock = @($script:cfg.LastListIds) }
+    $listsBox.Items.Clear()
+    foreach ($l in @($script:cfg.Lists)) { [void]$listsBox.Items.Add($l.Name) }
+    Fill-ListChecks $blockLists $keepBlock
+    $schedBox.Items.Clear()
+    foreach ($s in @($script:cfg.Schedules)) {
+        $flag = if (-not $s.Enabled) { ' (off)' } elseif ($s.Locked) { ' (locked)' } else { '' }
+        [void]$schedBox.Items.Add("$($s.Name)$flag")
+    }
+}
+
+function Show-ListEditor([string]$Id) {
+    $script:editListId = $Id
+    $l = $script:cfg.Lists | Where-Object { $_.Id -eq $Id } | Select-Object -First 1
+    $listName.Text  = if ($l) { $l.Name } else { '' }
+    $listSites.Text = if ($l) { @($l.Sites) -join "`r`n" } else { '' }
+    $delListBtn.Enabled = [bool]$l
+    $locked = $l -and (Test-ListLocked $script:cfg $l.Id (Get-EffectiveBlock).NowLocal)
+    $listNote.Text = if ($locked) { "A locked schedule is running with this list: you can add sites but not remove them." }
+                     else { "Each site also blocks www., m. and similar versions, plus sister sites for the big ones (x.com and twitter.com, youtube.com and youtu.be...)." }
+    $listNote.ForeColor = if ($locked) { $red } else { $grey }
+}
+
+function Show-ScheduleEditor([string]$Id) {
+    $script:editSchedId = $Id
+    $s = $script:cfg.Schedules | Where-Object { $_.Id -eq $Id } | Select-Object -First 1
+    $schedName.Text = if ($s) { $s.Name } else { 'Focus time' }
+    $days = if ($s) { @($s.Days) } else { @(1, 2, 3, 4, 5) }
+    foreach ($cb in $dayBoxes) { $cb.Checked = $days -contains [int]$cb.Tag }
+    $fromPicker.Value = [DateTime]::Today + [TimeSpan]::Parse($(if ($s) { $s.Start } else { '09:00' }))
+    $toPicker.Value   = [DateTime]::Today + [TimeSpan]::Parse($(if ($s) { $s.End } else { '12:00' }))
+    $checked = if ($s) { @($s.ListIds) } else { @(Get-ListIds | Select-Object -First 1) }
+    Fill-ListChecks $schedLists $checked
+    $schedLocked.Checked  = $s -and $s.Locked
+    $schedEnabled.Checked = (-not $s) -or $s.Enabled
+    $delSchedBtn.Enabled  = [bool]$s
+    $running = $s -and (Test-ScheduleLocked $s (Get-EffectiveBlock).NowLocal)
+    foreach ($c in @($schedName, $fromPicker, $toPicker, $schedLists, $schedLocked, $schedEnabled, $saveSchedBtn, $delSchedBtn) + $dayBoxes) {
+        $c.Enabled = -not $running
+    }
+    if (-not $s) { $delSchedBtn.Enabled = $false }
+    $schedNote.Text = if ($running) { "Locked and running: you can change it after it ends." }
+                      else { "An end time earlier than the start runs overnight (e.g. 22:00 to 06:00)." }
+    $schedNote.ForeColor = if ($running) { $red } else { $grey }
+}
+
+function Update-Status {
     $eff = Get-EffectiveBlock
     if ($eff.Active.Count) {
-        $left = $eff.EndUtc - [DateTime]::UtcNow
-        $status.ForeColor = [System.Drawing.Color]::Firebrick
-        $names = ($eff.Active | ForEach-Object { $_.Name } | Select-Object -Unique) -join ', '
-        $status.Text = "BLOCKING $($eff.Sites.Count) site(s)`n$(Format-Remaining $left) left - until $($eff.EndUtc.ToLocalTime().ToString('g'))`n$names"
+        $status.ForeColor = $red
+        $status.Text = "BLOCKING $($eff.Sites.Count) site(s) - $(Format-Remaining ($eff.EndLocal - $eff.NowLocal)) left`nuntil $($eff.EndLocal.ToString('g'))"
     } else {
-        $status.ForeColor = [System.Drawing.Color]::SeaGreen
-        $nextText = if ($eff.Next) { "`nNext: $($eff.Next.Name) at $($eff.Next.StartUtc.ToLocalTime().ToString('g'))" } else { '' }
-        $status.Text = "Not blocking.$nextText"
+        $status.ForeColor = $green
+        $status.Text = 'Not blocking.' + $(if ($eff.Next) { "`nNext: $($eff.Next.Name), $($eff.Next.StartLocal.ToString('ddd g'))" } else { '' })
     }
-    $local = Get-Session
-    if ($local -and $local.Active) {
-        $startBtn.Text = 'Add sites / extend this PC''s session'
-        $sitesLabel.Text = 'Blocked by this PC''s session (add lines to block more):'
-    } else {
-        $startBtn.Text = 'Start blocking'
-        $sitesLabel.Text = 'Websites to block (one per line):'
+    # Rebuild the running list only when it changes, so the selection survives.
+    $sig = (@($eff.Active | ForEach-Object { "$($_.Kind)|$($_.Id)|$($_.EndLocal.Ticks)" }) -join ';')
+    if ($sig -ne $script:activeSig) {
+        $script:activeSig = $sig
+        $sel = if ($activeBox.SelectedIndex -ge 0 -and $activeBox.SelectedIndex -lt $script:activeItems.Count) { $script:activeItems[$activeBox.SelectedIndex].Id } else { $null }
+        $script:activeItems = @($eff.Active)
+        $activeBox.Items.Clear()
+        foreach ($a in $script:activeItems) {
+            $kind = if ($a.Kind -eq 'Schedule') { 'Schedule: ' } else { '' }
+            [void]$activeBox.Items.Add("$kind$($a.Name) - $($a.Count) sites until $($a.EndLocal.ToString('t'))$(if ($a.Locked) { '  [locked]' })")
+            if ($a.Id -eq $sel) { $activeBox.SelectedIndex = $activeBox.Items.Count - 1 }
+        }
+        if ($script:activeItems.Count -eq 0) { [void]$activeBox.Items.Add('(nothing)') }
     }
-
-    $link = Get-Link
-    if ($link) {
-        $synced = Get-Synced
-        $when = if ([int64]$synced.LastSyncUnix -gt 0) {
-            $ago = (Get-NowUnix) - [int64]$synced.LastSyncUnix
-            if ($ago -lt 90) { 'just now' } elseif ($ago -lt 3600) { "$([int]($ago / 60)) min ago" } else { "$([int]($ago / 3600)) h ago" }
-        } else { 'not yet' }
-        $err = if ($synced.Error) { "`nLast try failed: $($synced.Error)" } else { '' }
-        $name = if ($synced.DeviceName) { $synced.DeviceName } else { $link.Name }
-        $linkLabel.ForeColor = if ($synced.Error) { [System.Drawing.Color]::DarkOrange } else { [System.Drawing.Color]::DimGray }
-        $linkLabel.Text = "Linked to $($link.Account) as '$name'.`nSynced $when with $($link.Server)$err"
-        $linkBtn.Text = 'Open web app'
-        $syncBtn.Enabled = $true
-    } else {
-        $linkLabel.ForeColor = [System.Drawing.Color]::DimGray
-        $linkLabel.Text = "Not linked. Link this PC to the web app to block it from your phone or on a schedule."
-        $linkBtn.Text = 'Link to web account...'
-        $syncBtn.Enabled = $false
-    }
+    $item = if ($activeBox.SelectedIndex -ge 0 -and $activeBox.SelectedIndex -lt $script:activeItems.Count) { $script:activeItems[$activeBox.SelectedIndex] } else { $null }
+    $isSession = $item -and $item.Kind -eq 'Session'
+    $stopBtn.Enabled   = $isSession -and -not $item.Locked
+    $plus15Btn.Enabled = $isSession
+    $plus60Btn.Enabled = $isSession
     return $eff
 }
 
-$initialLocal = Get-Session
-if ($initialLocal -and $initialLocal.Active) { $sitesBox.Text = ($initialLocal.Sites -join "`r`n") }
-$script:lastDomainCount = (Update-Ui).Domains.Count
+$hours.Value = [Math]::Min([Math]::Max($script:cfg.Hours, 0), 720)
+$mins.Value  = [Math]::Min([Math]::Max($script:cfg.Minutes, 0), 59)
+$lockedBox.Checked = $script:cfg.Locked
+Refresh-Lists
+if ($blockLists.Items.Count -gt 0 -and (Get-CheckedIds $blockLists (Get-ListIds)).Count -eq 0) { $blockLists.SetItemChecked(0, $true) }
+Show-ListEditor $(if ($script:cfg.Lists.Count) { $script:cfg.Lists[0].Id } else { $null })
+if ($script:cfg.Lists.Count) { $listsBox.SelectedIndex = 0 }
+Show-ScheduleEditor $(if ($script:cfg.Schedules.Count) { $script:cfg.Schedules[0].Id } else { $null })
+if ($script:cfg.Schedules.Count) { $schedBox.SelectedIndex = 0 }
+$script:lastDomainCount = (Update-Status).Domains.Count
 
+# ---------------------------------------------------------------- events: Block
 $startBtn.Add_Click({
-    $lines = @($sitesBox.Text -split "`r?`n" | Where-Object { $_.Trim() })
-    $valid = @($lines | ForEach-Object { ConvertTo-Domain $_ } | Where-Object { $_ })
-    $bad   = @($lines | Where-Object { $_.Trim() -notmatch '^#' -and -not (ConvertTo-Domain $_) })
-    $duration = New-TimeSpan -Hours ([int]$hours.Value) -Minutes ([int]$mins.Value)
-
-    if ($valid.Count -eq 0) {
-        [System.Windows.Forms.MessageBox]::Show('Add at least one website, e.g. reddit.com.', $AppName) | Out-Null; return
+    $ids = Get-CheckedIds $blockLists (Get-ListIds)
+    $minutes = [int]$hours.Value * 60 + [int]$mins.Value
+    if ($minutes -lt 1) { Show-Message 'Pick a length of at least 1 minute.' 'Warning'; return }
+    $until = (Get-EffectiveBlock).NowLocal.AddMinutes($minutes)
+    $text = "Block until $($until.ToString('g'))?"
+    if ($lockedBox.Checked) { $text += "`n`nThis session is LOCKED: you won't be able to stop it early." }
+    if (-not (Confirm-Action $text)) { return }
+    $ok = Invoke-Safely {
+        Start-BlockSession $ids $extraBox.Text $minutes $lockedBox.Checked
+        $c = Get-Config
+        $c.Hours = [int]$hours.Value; $c.Minutes = [int]$mins.Value; $c.Locked = $lockedBox.Checked; $c.LastListIds = $ids
+        Save-Config $c
     }
-    $current = Get-Session
-    $running = $current -and $current.Active
-    if ($duration.TotalMinutes -lt 1 -and -not $running) {
-        [System.Windows.Forms.MessageBox]::Show('Pick a duration of at least 1 minute.', $AppName) | Out-Null; return
+    if ($ok) {
+        $extraBox.Text = ''
+        $script:lastDomainCount = (Update-Status).Domains.Count
+        Show-Message ("Blocking is on.`n`nTabs that are already open may keep working until you restart the browser, " +
+                      "because browsers reuse open connections.")
     }
-    if ($bad.Count -gt 0) {
-        $r = [System.Windows.Forms.MessageBox]::Show(
-            "These lines aren't valid domains and will be skipped:`n`n$($bad -join "`n")`n`nContinue?",
-            $AppName, 'YesNo', 'Warning')
-        if ($r -ne 'Yes') { return }
+})
+$activeBox.Add_SelectedIndexChanged({ Update-Status | Out-Null })
+$stopBtn.Add_Click({
+    $item = $script:activeItems[$activeBox.SelectedIndex]
+    if ($item -and (Confirm-Action "Stop '$($item.Name)' now?")) { Invoke-Safely { Update-Session $item.Id 0 -Stop } | Out-Null; Update-Status | Out-Null }
+})
+$plus15Btn.Add_Click({ $item = $script:activeItems[$activeBox.SelectedIndex]; if ($item) { Invoke-Safely { Update-Session $item.Id 15 } | Out-Null; Update-Status | Out-Null } })
+$plus60Btn.Add_Click({ $item = $script:activeItems[$activeBox.SelectedIndex]; if ($item) { Invoke-Safely { Update-Session $item.Id 60 } | Out-Null; Update-Status | Out-Null } })
+
+# ---------------------------------------------------------------- events: Lists
+$listsBox.Add_SelectedIndexChanged({
+    if ($listsBox.SelectedIndex -ge 0) { Show-ListEditor $script:cfg.Lists[$listsBox.SelectedIndex].Id }
+})
+$newListBtn.Add_Click({ $listsBox.ClearSelected(); Show-ListEditor $null; $listName.Focus() | Out-Null })
+$saveListBtn.Add_Click({
+    $result = $null
+    if (Invoke-Safely { $script:saved = Save-BlockList $script:editListId $listName.Text $listSites.Text }) {
+        $result = $script:saved
+        Refresh-Lists
+        $idx = [Array]::IndexOf([string[]](Get-ListIds), [string]$result.Id)
+        if ($idx -ge 0) { $listsBox.SelectedIndex = $idx }
+        if ($result.Invalid.Count) { Show-Message "Saved. These lines aren't websites and were skipped:`n`n$($result.Invalid -join "`n")" 'Warning' }
     }
-
-    $endLocal = (Get-Date) + $duration
-    if ($running -and $current.EndUtc.ToLocalTime() -gt $endLocal) { $endLocal = $current.EndUtc.ToLocalTime() }
-    $msg = "Block $($valid.Count) site(s) until $($endLocal.ToString('g'))?`n`n" +
-           "You will NOT be able to cancel this early."
-    if ([System.Windows.Forms.MessageBox]::Show($msg, $AppName, 'OKCancel', 'Question') -ne 'OK') { return }
-
-    try {
-        $form.Cursor = 'WaitCursor'
-        Write-Json $ConfigFile ([ordered]@{ Sites = $valid; Hours = [int]$hours.Value; Minutes = [int]$mins.Value })
-        $s = Start-BlockSession $valid $duration
-        $sitesBox.Text = ($s.Sites -join "`r`n")
-        Update-Ui | Out-Null
-        [System.Windows.Forms.MessageBox]::Show(
-            "Blocking is on.`n`nTabs that are already open may keep working until you restart the browser, " +
-            "because browsers reuse open connections.", $AppName, 'OK', 'Information') | Out-Null
-    } catch {
-        [System.Windows.Forms.MessageBox]::Show("Could not start blocking:`n`n$($_.Exception.Message)",
-            $AppName, 'OK', 'Error') | Out-Null
-    } finally { $form.Cursor = 'Default' }
+})
+$delListBtn.Add_Click({
+    if (-not $script:editListId -or -not (Confirm-Action "Delete the list '$($listName.Text)'?")) { return }
+    if (Invoke-Safely { Remove-BlockList $script:editListId }) {
+        Refresh-Lists
+        Show-ListEditor $(if ($script:cfg.Lists.Count) { $script:cfg.Lists[0].Id } else { $null })
+        if ($script:cfg.Lists.Count) { $listsBox.SelectedIndex = 0 }
+    }
 })
 
-$linkBtn.Add_Click({
-    $link = Get-Link
-    if ($link) { Start-Process $link.Server; return }
-    $url = [Microsoft.VisualBasic.Interaction]::InputBox(
-        "Web app address (shown on the Devices page, under 'Linking code'):", $AppName, 'https://')
-    if (-not $url -or $url -eq 'https://') { return }
-    $linkCode = [Microsoft.VisualBasic.Interaction]::InputBox('Linking code (like ABCD-EFGH):', $AppName, '')
-    if (-not $linkCode) { return }
-    try {
-        $form.Cursor = 'WaitCursor'
-        $r = Connect-Account $url $linkCode
-        Update-Ui | Out-Null
-        [System.Windows.Forms.MessageBox]::Show("Linked to $($r.account) as '$($r.name)'.", $AppName, 'OK', 'Information') | Out-Null
-    } catch {
-        [System.Windows.Forms.MessageBox]::Show("Linking failed:`n`n$(Get-ApiError $_)", $AppName, 'OK', 'Error') | Out-Null
-    } finally { $form.Cursor = 'Default' }
+# ---------------------------------------------------------------- events: Schedules
+$schedBox.Add_SelectedIndexChanged({
+    if ($schedBox.SelectedIndex -ge 0) { Show-ScheduleEditor $script:cfg.Schedules[$schedBox.SelectedIndex].Id }
+})
+$newSchedBtn.Add_Click({ $schedBox.ClearSelected(); Show-ScheduleEditor $null; $schedName.Focus() | Out-Null })
+$saveSchedBtn.Add_Click({
+    $days = @($dayBoxes | Where-Object { $_.Checked } | ForEach-Object { [int]$_.Tag })
+    $ids  = Get-CheckedIds $schedLists (Get-ListIds)
+    if ($schedLocked.Checked -and -not (Confirm-Action "Lock this schedule? While it's running you won't be able to change, turn off or delete it.")) { return }
+    if (Invoke-Safely {
+            $script:savedSched = Save-BlockSchedule $script:editSchedId $schedName.Text $days `
+                $fromPicker.Value.ToString('HH:mm') $toPicker.Value.ToString('HH:mm') $ids $schedLocked.Checked $schedEnabled.Checked
+        }) {
+        Refresh-Lists
+        $idx = [Array]::IndexOf([string[]]@($script:cfg.Schedules | ForEach-Object { $_.Id }), [string]$script:savedSched)
+        if ($idx -ge 0) { $schedBox.SelectedIndex = $idx }
+        $script:lastDomainCount = (Update-Status).Domains.Count
+    }
+})
+$delSchedBtn.Add_Click({
+    if (-not $script:editSchedId -or -not (Confirm-Action "Delete the schedule '$($schedName.Text)'?")) { return }
+    if (Invoke-Safely { Remove-BlockSchedule $script:editSchedId }) {
+        Refresh-Lists
+        Show-ScheduleEditor $(if ($script:cfg.Schedules.Count) { $script:cfg.Schedules[0].Id } else { $null })
+        if ($script:cfg.Schedules.Count) { $schedBox.SelectedIndex = 0 }
+        Update-Status | Out-Null
+    }
 })
 
-$syncBtn.Add_Click({
-    try {
-        $form.Cursor = 'WaitCursor'
-        Invoke-Sync -Force | Out-Null
-        $script:lastDomainCount = (Invoke-Enforce).Domains.Count
-    } finally { $form.Cursor = 'Default' }
-    Update-Ui | Out-Null
-})
-
+# ---------------------------------------------------------------- clock
 $timer = New-Object System.Windows.Forms.Timer
 $timer.Interval = 1000
 $script:ticks = 0
 $timer.Add_Tick({
     $script:ticks++
-    $eff = Update-Ui
-    # Apply changes (a block starting or ending) right away instead of waiting for the task.
+    $eff = Update-Status
+    # Apply a block starting or ending right away instead of waiting for the task.
     if ($eff.Domains.Count -ne $script:lastDomainCount -or ($script:ticks % 30) -eq 0) {
         try { $script:lastDomainCount = (Invoke-Enforce).Domains.Count } catch { }
     }
