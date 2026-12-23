@@ -39,6 +39,30 @@ The window has three tabs:
 Restart your browser after a block starts: tabs that are already open can keep working for a
 minute or two because browsers reuse open connections.
 
+## Bookmarks
+
+Freedom Blocker can be started from browser bookmarks in Chrome, Edge or Firefox. It registers
+`freedomblocker://` links with Windows the first time you open the window.
+
+- **Open the window:** make a bookmark whose URL is `freedomblocker://open`.
+- **Start a preset block in one click:** on the Block tab, tick the lists and set the length and
+  Locked, then click **Copy as bookmark**. Add a bookmark and paste the copied link as its URL.
+  For example:
+
+  ```
+  freedomblocker://start?lists=Social%20media,Forums&hours=1&locked=1
+  freedomblocker://start?lists=all&hours=4
+  freedomblocker://start?sites=reddit.com,x.com&minutes=25
+  ```
+
+  Options: `lists` (names from the Lists tab, comma-separated, or `all`), `sites`, `hours`,
+  `minutes`, `locked=1`.
+
+The first time you click one, the browser asks whether to open Freedom Blocker: tick
+**Always allow**. Windows then shows its admin prompt, and Freedom Blocker asks you to confirm
+before it starts blocking, so a website can't start a block without you knowing. Links can only
+open the app or start a block, never stop one.
+
 For a summary in a terminal: `powershell -ExecutionPolicy Bypass -File FreedomBlocker.ps1 -Status`
 
 ## How it works

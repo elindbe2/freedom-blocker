@@ -17,11 +17,16 @@
 
 .PARAMETER Status
     Print what is being blocked and exit.
+
+.PARAMETER Url
+    A freedomblocker:// link from a browser bookmark, e.g.
+    freedomblocker://open  or  freedomblocker://start?lists=Social%20media&hours=1&locked=1
 #>
 [CmdletBinding()]
 param(
     [switch]$Enforce,
-    [switch]$Status
+    [switch]$Status,
+    [string]$Url
 )
 
 $ErrorActionPreference = 'Stop'
@@ -588,6 +593,87 @@ function Format-Remaining([TimeSpan]$t) {
 }
 
 # ---------------------------------------------------------------------------
+# Bookmark links: freedomblocker://open and freedomblocker://start?...
+# ---------------------------------------------------------------------------
+$UrlScheme = 'freedomblocker'
+
+# Lets browsers open freedomblocker:// links with this app. Machine-wide, so the
+# admin window can write it; points at the ProgramData copy so it survives moving the folder.
+function Register-UrlProtocol {
+    if ($PSCommandPath -and $PSCommandPath -ne $InstalledPs) {
+        if (-not (Test-Path $AppDir)) { New-Item -ItemType Directory -Path $AppDir -Force | Out-Null }
+        Copy-Item -Path $PSCommandPath -Destination $InstalledPs -Force
+    }
+    $psExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $key = "HKLM:\SOFTWARE\Classes\$UrlScheme"
+    New-Item -Path "$key\shell\open\command" -Force | Out-Null
+    Set-Item -Path $key -Value "URL:$AppName"
+    New-ItemProperty -Path $key -Name 'URL Protocol' -Value '' -PropertyType String -Force | Out-Null
+    New-Item -Path "$key\DefaultIcon" -Force | Out-Null
+    Set-Item -Path "$key\DefaultIcon" -Value "$psExe,0"
+    Set-Item -Path "$key\shell\open\command" -Value (
+        "`"$psExe`" -NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$InstalledPs`" -Url `"%1`"")
+}
+
+# Turns a link into { Action; ListIds; ListNames; Sites; Minutes; Locked }. Throws a readable
+# error for anything it doesn't understand. Links can only open the app or start a block.
+function ConvertFrom-BookmarkUrl([string]$Link, $Cfg) {
+    $m = [regex]::Match($Link.Trim(), "^$($UrlScheme):(?://)?([a-z]+)/?(?:\?(.*))?$", 'IgnoreCase')
+    if (-not $m.Success) { throw "That link isn't a Freedom Blocker link: $Link" }
+    $action = $m.Groups[1].Value.ToLowerInvariant()
+    $q = @{}
+    foreach ($pair in ($m.Groups[2].Value -split '&')) {
+        if (-not $pair) { continue }
+        $kv = $pair -split '=', 2
+        $val = if ($kv.Count -gt 1) { [Uri]::UnescapeDataString($kv[1].Replace('+', ' ')) } else { '' }
+        $q[[Uri]::UnescapeDataString($kv[0]).ToLowerInvariant()] = $val
+    }
+    $result = [pscustomobject]@{ Action = $action; ListIds = @(); ListNames = @(); Sites = ''; Minutes = 0; Locked = $false }
+    if ($action -eq 'open') { return $result }
+    if ($action -ne 'start') { throw "Links can only open Freedom Blocker or start a block ('$action' isn't supported)." }
+
+    if ($q['lists']) {
+        foreach ($name in ($q['lists'] -split ',')) {
+            $name = $name.Trim()
+            if (-not $name) { continue }
+            if ($name -eq 'all') { $found = @($Cfg.Lists) }
+            else { $found = @($Cfg.Lists | Where-Object { $_.Name -ieq $name }) }
+            if ($found.Count -eq 0) { throw "There's no list called '$name'. Check the Lists tab for the exact name." }
+            foreach ($l in $found) { if ($result.ListIds -notcontains $l.Id) { $result.ListIds += $l.Id; $result.ListNames += $l.Name } }
+        }
+    }
+    $result.Sites = [string]$q['sites']
+    $h = 0; $mi = 0
+    if ($q['hours'] -and -not [int]::TryParse($q['hours'], [ref]$h)) { throw "hours must be a whole number." }
+    if ($q['minutes'] -and -not [int]::TryParse($q['minutes'], [ref]$mi)) { throw "minutes must be a whole number." }
+    $result.Minutes = [Math]::Min(30 * 24 * 60, [Math]::Max(0, $h) * 60 + [Math]::Max(0, $mi))
+    if ($result.Minutes -lt 1) { throw 'The link needs a length, e.g. hours=1 or minutes=30.' }
+    $result.Locked = @('1', 'true', 'yes', 'on') -contains ([string]$q['locked']).ToLowerInvariant()
+    if ($result.ListIds.Count -eq 0 -and -not ($result.Sites -split '[\s,;]+' | Where-Object { ConvertTo-Domain $_ })) {
+        throw 'The link needs lists=... or sites=... to know what to block.'
+    }
+    return $result
+}
+
+function New-BookmarkUrl([string[]]$ListNames, [string]$Sites, [int]$Minutes, [bool]$Locked) {
+    $parts = @()
+    if (@($ListNames).Count) { $parts += 'lists=' + [Uri]::EscapeDataString(($ListNames -join ',')) }
+    $siteList = @(ConvertTo-Sites ($Sites -split '[\s,;]+'))
+    if ($siteList.Count) { $parts += 'sites=' + [Uri]::EscapeDataString(($siteList -join ',')) }
+    if ($Minutes -ge 60) { $parts += "hours=$([Math]::Floor($Minutes / 60))" }
+    if ($Minutes % 60) { $parts += "minutes=$($Minutes % 60)" }
+    if ($Locked) { $parts += 'locked=1' }
+    return "$($UrlScheme)://start?" + ($parts -join '&')
+}
+
+function Format-Minutes([int]$Minutes) {
+    $h = [Math]::Floor($Minutes / 60); $m = $Minutes % 60
+    if ($h -and $m) { return "$h h $m min" }
+    if ($h) { return "$h hour$(if ($h -ne 1) { 's' })" }
+    return "$m min"
+}
+
+# ---------------------------------------------------------------------------
 # Non-GUI entry points
 # ---------------------------------------------------------------------------
 if ($Enforce) {
@@ -618,22 +704,47 @@ if ($Status) {
 if (-not (Test-IsAdmin)) {
     # Changing the hosts file and creating a SYSTEM task need admin rights.
     $psExe = (Get-Process -Id $PID).Path
-    Start-Process -FilePath $psExe -Verb RunAs -ArgumentList @(
-        '-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', "`"$PSCommandPath`"")
+    $argList = @('-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', "`"$PSCommandPath`"")
+    if ($Url) { $argList += @('-Url', "`"$($Url.Replace('"', ''))`"") }
+    Start-Process -FilePath $psExe -Verb RunAs -ArgumentList $argList
     exit
 }
 
 # Repair: apply what's due now, and put the task back if it was deleted while needed.
 Invoke-Enforce | Out-Null
 Sync-Enforcer
-# Keep the task's copy of this script current, in case this is a newer version.
-if ((Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) -and $PSCommandPath -and $PSCommandPath -ne $InstalledPs) {
-    try { Copy-Item -Path $PSCommandPath -Destination $InstalledPs -Force } catch { }
-}
+# Keep the ProgramData copy current (the task and bookmark links run it) and the links registered.
+try { Register-UrlProtocol } catch { Write-Log "Couldn't register bookmark links: $($_.Exception.Message)" }
 
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 [System.Windows.Forms.Application]::EnableVisualStyles()
+
+# A bookmark link: start the preset block after a confirmation, without opening the window.
+if ($Url) {
+    $preset = $null
+    try { $preset = ConvertFrom-BookmarkUrl $Url (Get-Config) }
+    catch { [System.Windows.Forms.MessageBox]::Show($_.Exception.Message, $AppName, 'OK', 'Warning') | Out-Null; exit 1 }
+    if ($preset.Action -eq 'start') {
+        $what = @($preset.ListNames)
+        $extra = @(ConvertTo-Sites ($preset.Sites -split '[\s,;]+'))
+        if ($extra.Count) { $what += $extra }
+        $until = (ConvertTo-LocalTime (Get-TrustedNowUnix -NoSave)).AddMinutes($preset.Minutes)
+        $text = "Block $($what -join ', ') for $(Format-Minutes $preset.Minutes), until $($until.ToString('g'))?"
+        if ($preset.Locked) { $text += "`n`nThis session is LOCKED: you won't be able to stop it early." }
+        if ([System.Windows.Forms.MessageBox]::Show($text, $AppName, 'OKCancel', 'Question') -ne 'OK') { exit 0 }
+        try {
+            Start-BlockSession $preset.ListIds $preset.Sites $preset.Minutes $preset.Locked
+            [System.Windows.Forms.MessageBox]::Show("Blocking until $($until.ToString('g')).`n`nRestart your browser if an open tab still works.",
+                $AppName, 'OK', 'Information') | Out-Null
+            exit 0
+        } catch {
+            [System.Windows.Forms.MessageBox]::Show("Couldn't start blocking:`n`n$($_.Exception.Message)", $AppName, 'OK', 'Error') | Out-Null
+            exit 1
+        }
+    }
+    # 'open' falls through to the window.
+}
 
 $font     = New-Object System.Drawing.Font('Segoe UI', 10)
 $boldFont = New-Object System.Drawing.Font('Segoe UI', 11, [System.Drawing.FontStyle]::Bold)
@@ -712,6 +823,7 @@ $mins.Minimum = 0; $mins.Maximum = 59; $mins.Increment = 5
 Add-Control $tabBlock (New-Ctl Label 'minutes') 269 388 | Out-Null
 
 $lockedBox = Add-Control $tabBlock (New-Ctl CheckBox "Locked: can't be stopped early, only extended") 10 420
+$bookmarkBtn = Add-Control $tabBlock (New-Ctl Button 'Copy as bookmark') 360 385 140 30
 $startBtn  = Add-Control $tabBlock (New-Ctl Button 'Start blocking') 10 452 490 44
 $startBtn.Font = $boldFont
 
@@ -886,6 +998,18 @@ $startBtn.Add_Click({
         Show-Message ("Blocking is on.`n`nTabs that are already open may keep working until you restart the browser, " +
                       "because browsers reuse open connections.")
     }
+})
+$bookmarkBtn.Add_Click({
+    $ids = Get-CheckedIds $blockLists (Get-ListIds)
+    $names = @($script:cfg.Lists | Where-Object { $ids -contains $_.Id } | ForEach-Object { $_.Name })
+    $minutes = [int]$hours.Value * 60 + [int]$mins.Value
+    if ($minutes -lt 1) { Show-Message 'Pick a length first.' 'Warning'; return }
+    if ($names.Count -eq 0 -and -not $extraBox.Text.Trim()) { Show-Message 'Tick a list or type a site first.' 'Warning'; return }
+    $link = New-BookmarkUrl $names $extraBox.Text $minutes $lockedBox.Checked
+    [System.Windows.Forms.Clipboard]::SetText($link)
+    Show-Message ("Copied this link:`n`n$link`n`nIn your browser, add a bookmark and paste it as the URL (address). " +
+                  "Clicking it starts this block after you confirm. The first time, the browser asks whether to open " +
+                  "Freedom Blocker: tick 'Always allow'.`n`nA bookmark to just open this window: $($UrlScheme)://open")
 })
 $activeBox.Add_SelectedIndexChanged({ Update-Status | Out-Null })
 $stopBtn.Add_Click({

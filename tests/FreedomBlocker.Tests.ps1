@@ -8,7 +8,7 @@ $e=$null;$t=$null
 $ast=[System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot '../windows/FreedomBlocker.ps1'),[ref]$t,[ref]$e)
 if ($e.Count) { throw "Parse errors: $($e -join '; ')" }
 $env:ProgramData="$tmp/pd"; $env:SystemRoot="$tmp/sr"
-foreach($s in $ast.EndBlock.Statements){ if($s -is [System.Management.Automation.Language.FunctionDefinitionAst] -or ($s -is [System.Management.Automation.Language.AssignmentStatementAst] -and $s.Extent.Text -notmatch 'System\.(Drawing|Windows)' -and $s.Extent.StartLineNumber -lt 75)){ . ([scriptblock]::Create($s.Extent.Text)) } }
+foreach($s in $ast.EndBlock.Statements){ if($s -is [System.Management.Automation.Language.FunctionDefinitionAst] -or ($s -is [System.Management.Automation.Language.AssignmentStatementAst] -and $s.Extent.Text -notmatch 'System\.(Drawing|Windows)' -and ($s.Extent.StartLineNumber -lt 75 -or $s.Extent.Text -like '$UrlScheme*'))){ . ([scriptblock]::Create($s.Extent.Text)) } }
 $HostsPath="$tmp/hosts"; "127.0.0.1 localhost" | Set-Content $HostsPath
 $script:failed = 0
 $script:task = $false
@@ -89,5 +89,23 @@ Check 'after reboot, time never goes backwards' ((Get-TrustedNowUnix) -eq ($wall
 "{`"BaseUnix`": $($wall - 3610), `"BaseTick`": $($tick - 3600000), `"RebasedUnix`": $($wall - 7200), `"LastUnix`": 0}" | Set-Content $ClockFile
 $tr = Get-TrustedNowUnix
 Check 'small drift absorbed hourly' ([Math]::Abs($wall - $tr) -le 1 -and [int64](Read-Json $ClockFile).RebasedUnix -ge $wall - 1)
+# --- bookmark links
+$cfg = Get-Config
+$p = ConvertFrom-BookmarkUrl 'freedomblocker://start?lists=social%20media,Forums&hours=1&minutes=30&locked=1' $cfg
+Check 'link: lists by name (any case), length, locked' ($p.Action -eq 'start' -and $p.ListNames.Count -eq 2 -and $p.Minutes -eq 90 -and $p.Locked)
+$p = ConvertFrom-BookmarkUrl 'FreedomBlocker:start/?sites=reddit.com+x.com&minutes=25' $cfg
+Check 'link: Firefox-style form, sites only, unlocked' ($p.Sites -eq 'reddit.com x.com' -and $p.Minutes -eq 25 -and -not $p.Locked -and $p.ListIds.Count -eq 0)
+Check 'link: open' ((ConvertFrom-BookmarkUrl 'freedomblocker://open' $cfg).Action -eq 'open')
+Check 'link: lists=all' ((ConvertFrom-BookmarkUrl 'freedomblocker://start?lists=all&hours=2' $cfg).ListIds.Count -eq $cfg.Lists.Count)
+Check 'link: no stop action' (Throws { ConvertFrom-BookmarkUrl 'freedomblocker://stop' $cfg })
+Check 'link: unknown list refused' (Throws { ConvertFrom-BookmarkUrl 'freedomblocker://start?lists=Nope&hours=1' $cfg })
+Check 'link: missing length refused' (Throws { ConvertFrom-BookmarkUrl 'freedomblocker://start?lists=News' $cfg })
+Check 'link: nothing to block refused' (Throws { ConvertFrom-BookmarkUrl 'freedomblocker://start?hours=1' $cfg })
+Check 'link: other schemes refused' (Throws { ConvertFrom-BookmarkUrl 'https://evil.example/?lists=all' $cfg })
+$link = New-BookmarkUrl @('Social media', 'Video & streaming') 'https://www.example.com/x' 90 $true
+Check 'link: built link is escaped' ($link -eq 'freedomblocker://start?lists=Social%20media%2CVideo%20%26%20streaming&sites=example.com&hours=1&minutes=30&locked=1')
+$round = ConvertFrom-BookmarkUrl $link $cfg
+Check 'link: built link round-trips' ($round.ListNames.Count -eq 2 -and $round.Sites -eq 'example.com' -and $round.Minutes -eq 90 -and $round.Locked)
+
 Remove-Item $tmp -Recurse -Force
 if ($script:failed) { "$script:failed failed"; exit 1 } else { 'All passed.' }

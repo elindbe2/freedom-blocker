@@ -15,6 +15,7 @@ if /i not "%CONFIRM%"=="I give up on focus" (
   exit /b 0
 )
 schtasks /delete /tn FreedomBlockerEnforcer /f >nul 2>&1
+reg delete "HKLM\SOFTWARE\Classes\freedomblocker" /f >nul 2>&1
 powershell.exe -NoProfile -ExecutionPolicy Bypass -Command ^
   "$h=\"$env:SystemRoot\System32\drivers\etc\hosts\"; $out=@(); $in=$false;" ^
   "foreach($l in [IO.File]::ReadAllLines($h)){ if($l.StartsWith('# >>> FreedomBlocker BEGIN')){$in=$true;continue}; if($l.StartsWith('# <<< FreedomBlocker END')){$in=$false;continue}; if(-not $in){$out+=$l} };" ^
