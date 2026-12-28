@@ -88,7 +88,13 @@ func (e *Engine) dashboard() http.Handler {
 	port := e.st.Port
 	hosts := []string{fmt.Sprintf("localhost:%d", port), fmt.Sprintf("127.0.0.1:%d", port), fmt.Sprintf("[::1]:%d", port)}
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) { render(w, "app.html", map[string]any{}) })
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		e.mu.Lock()
+		e.settle()
+		data, _ := json.Marshal(e.view())
+		e.mu.Unlock()
+		render(w, "app.html", map[string]any{"State": template.JS(data)}) // json.Marshal escapes < > &
+	})
 	mux.HandleFunc("GET /icon.png", func(w http.ResponseWriter, r *http.Request) {
 		data, _ := web.ReadFile("web/icon.png")
 		w.Header().Set("Content-Type", "image/png")

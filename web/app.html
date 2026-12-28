@@ -141,14 +141,17 @@ async function call(name,body,errId){
     const r=await fetch('/api/'+name,body?{method:'POST',headers:{'Content-Type':'application/json','X-Freedom-Blocker':'1'},body:JSON.stringify(body)}:{});
     const j=await r.json();
     if(!r.ok)throw Error(j.error);
-    const same=S&&JSON.stringify({...S,leftMs:0})===JSON.stringify({...j,leftMs:0});
-    S=j;end=Date.now()+(j.leftMs||0);
-    if(!same)draw();
-    clock();return true;
+    apply(j);return true;
   }catch(e){
     const msg=e instanceof TypeError?'The Freedom Blocker service isn’t answering. Restart the PC, or run the installer again.':cap(e.message);
     show(errId||'problem',msg);if(errId)redrawInputs();return false;
   }
+}
+function apply(j){
+  const same=S&&JSON.stringify({...S,leftMs:0})===JSON.stringify({...j,leftMs:0});
+  S=j;end=Date.now()+(j.leftMs||0);
+  if(!same)draw();
+  clock();
 }
 const el=(tag,props,...kids)=>{const n=Object.assign(document.createElement(tag),props);n.append(...kids);return n};
 function names(){
@@ -220,7 +223,8 @@ $('addSite').onsubmit=async e=>{e.preventDefault();if(await call('sites',{sites:
 $('showList').onchange=()=>call('showlist',{on:$('showList').checked},'setErr');
 const want=new URLSearchParams(location.search).get('minutes');
 if(/^\d{1,4}$/.test(want||'')){const r=document.querySelector(`[name=m][value="${+want}"]`);if(r)r.checked=true;else{$('own').value=+want;$('own').oninput()}}
-call('state').then(()=>{if(want&&!S?.active)$('start').focus()});
+apply({{.State}});
+if(want&&!S.active)$('start').focus();
 setInterval(clock,500);
 setInterval(()=>{if(!document.hidden)call('state')},5000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)call('state')});

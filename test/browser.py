@@ -127,8 +127,22 @@ check("stopping early brings it back", back is not None, f"{back}s; {d.title}")
 # With the list switched off there is no certificate and sites simply fail to load.
 api("showlist", {"on": False})
 api("start", {"minutes": 30})
-gone = wait(lambda: visit(d, "https://www.youtube.com/").startswith("ERROR"), 20, .5)
-check("blocked with the list switched off", gone is not None, f"{gone}s; {visit(d, 'https://www.youtube.com/')}")
+def cut_off():
+    """The tab title isn't proof: YouTube keeps an offline page in the browser. Ask for something new."""
+    if visit(d, "https://www.youtube.com/").startswith("ERROR"):
+        return True
+    return d.execute_async_script(probe) != 200
+
+
+gone = wait(cut_off, 20, .5)
+try:
+    seen = d.execute_script("return document.title+' | '+document.body.innerText.slice(0,200).replace(/\\s+/g,' ')"
+                            "+' | service worker: '+!!(navigator.serviceWorker&&navigator.serviceWorker.controller)")
+except Exception as e:
+    seen = str(e)[:120]
+check("blocked with the list switched off", gone is not None, f"{gone}s; {seen}")
+info("live requests a few seconds later", [cut_off() or 200 for _ in range(3)])
+picture(which + "-list-off", d.get_screenshot_as_png())
 certs = ps("(Get-ChildItem Cert:/LocalMachine/Root | Where-Object Subject -like '*Freedom Blocker*').Count")
 check("and its certificate is gone", certs in ("", "0"), certs)
 d.quit()
