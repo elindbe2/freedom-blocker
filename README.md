@@ -27,6 +27,8 @@ If you had the earlier PowerShell version, installing this one removes it.
 
 - If a blocked site is already open, its connections are closed when the block starts. A video that's
   already playing comes from different servers, so it can play to the end, but the next one won't load.
+- Starting a block can interrupt other Google services for a moment, because they share servers with YouTube.
+  Apps that use UDP port 443, such as some VPNs, can lose up to 45 seconds.
 - After a block, Firefox can take a minute or two to notice. The page retries by itself.
 - It blocks the site's main address plus `www.`, `m.` and the other addresses known for the big sites. The
   Windows hosts file has no wildcards, so for a site with unusual subdomains, add those too.
