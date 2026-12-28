@@ -74,7 +74,8 @@ func (e *Engine) blockPage(w http.ResponseWriter, r *http.Request) {
 // view is what the dashboard shows. "names" describes the sites that are switched on.
 func (e *Engine) view() map[string]any {
 	v := map[string]any{"sites": e.st.Sites, "things": e.st.Things, "showList": e.st.ShowList,
-		"problem": e.problem, "version": version, "active": e.st.Block != nil}
+		"problem": e.problem, "version": version, "active": e.st.Block != nil,
+		"restartFirefox": e.os.firefoxOpenSince(e.st.ExcludedAt)}
 	if b := e.st.Block; b != nil {
 		v["leftMs"], v["locked"] = b.Left.Milliseconds(), b.Locked
 	}
@@ -169,6 +170,11 @@ func (e *Engine) run(stop <-chan struct{}) error {
 	e.mu.Lock()
 	if err := e.prepareCert(); err != nil {
 		log.Printf("certificate: %v", err)
+	}
+	if err := e.prepareFirefox(); err != nil {
+		log.Printf("Firefox: %v", err)
+	} else if err := e.save(); err != nil {
+		log.Printf("save: %v", err)
 	}
 	h := e.dashboard()
 	port := e.st.Port

@@ -48,6 +48,10 @@ type platform interface {
 	pauseQUIC(on bool) error // stop browsers using QUIC, whose connections can't be seen or closed
 	// fence keeps Firefox, which remembers addresses, away from these ones. None lifts it.
 	fence(addrs []netip.Addr) error
+	// excludeFromDoH keeps Firefox's Secure DNS away from names, in place of the old ones. With that on,
+	// a Firefox that's already open never looks at the hosts file again.
+	excludeFromDoH(old, names []string) error
+	firefoxOpenSince(before time.Time) bool // is a Firefox running that started before then?
 }
 
 type Thing struct {
@@ -64,11 +68,13 @@ type Block struct {
 }
 
 type State struct {
-	Port     int     `json:"port"`
-	Sites    []Site  `json:"sites"`
-	Things   []Thing `json:"things"`
-	ShowList bool    `json:"showList"`
-	Block    *Block  `json:"block,omitempty"`
+	Port       int       `json:"port"`
+	Sites      []Site    `json:"sites"`
+	Things     []Thing   `json:"things"`
+	ShowList   bool      `json:"showList"`
+	Excluded   []string  `json:"excluded,omitempty"` // what excludeFromDoH was last given
+	ExcludedAt time.Time `json:"excludedAt"`         // when a name was last added
+	Block      *Block    `json:"block,omitempty"`
 }
 
 type Engine struct {
@@ -276,6 +282,26 @@ func (e *Engine) prepareCert() error {
 	return nil
 }
 
+// prepareFirefox covers every listed site, not only the ones switched on, because it takes effect only
+// when Firefox starts.
+func (e *Engine) prepareFirefox() error {
+	var names []string
+	all := blockedHosts(e.st.Sites, false)
+	for _, n := range all {
+		if !slices.ContainsFunc(all, func(parent string) bool { return strings.HasSuffix(n, "."+parent) }) {
+			names = append(names, n)
+		}
+	}
+	if err := e.os.excludeFromDoH(e.st.Excluded, names); err != nil {
+		return err
+	}
+	if slices.ContainsFunc(names, func(n string) bool { return !slices.Contains(e.st.Excluded, n) }) {
+		e.st.ExcludedAt = e.now()
+	}
+	e.st.Excluded = names
+	return nil
+}
+
 func (e *Engine) openSink() error {
 	if err := e.prepareCert(); err != nil {
 		return err
@@ -409,6 +435,9 @@ func (e *Engine) setSites(in []Site) error {
 	e.st.Sites = out
 	if err := e.prepareCert(); err != nil {
 		log.Printf("certificate: %v", err)
+	}
+	if err := e.prepareFirefox(); err != nil {
+		log.Printf("Firefox: %v", err)
 	}
 	return e.save()
 }

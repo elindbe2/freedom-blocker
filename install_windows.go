@@ -317,6 +317,11 @@ func uninstall(force bool) error {
 	winPlatform{}.pauseQUIC(false)
 	winPlatform{}.fence(nil)
 	winPlatform{}.sinkAddress(false)
+	if st, ok := savedState(); ok {
+		if err := (winPlatform{}).excludeFromDoH(st.Excluded, nil); err != nil {
+			problems = append(problems, fmt.Errorf("clearing Firefox's setting: %w", err))
+		}
+	}
 	if err := (winPlatform{}).trust(nil); err != nil {
 		problems = append(problems, err)
 	}

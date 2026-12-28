@@ -29,6 +29,13 @@ type fakeOS struct {
 	conns   []conn
 	quic    bool // paused
 	fenced  []netip.Addr
+	noDoH   []string
+	ffStart time.Time
+}
+
+func (f *fakeOS) excludeFromDoH(old, names []string) error { f.noDoH = names; return nil }
+func (f *fakeOS) firefoxOpenSince(t time.Time) bool {
+	return !f.ffStart.IsZero() && f.ffStart.Before(t)
 }
 
 func (f *fakeOS) fence(a []netip.Addr) error { f.fenced = a; return nil }
@@ -466,5 +473,37 @@ func TestFirewallRulesAreTemporary(t *testing.T) {
 	r.tick()
 	if r.os.quic || len(r.os.fenced) != 0 {
 		t.Fatal("stopping should lift both at once")
+	}
+}
+
+func TestFirefoxSecureDNS(t *testing.T) {
+	r := newRig(t)
+	r.os.ffStart = r.now().Add(-time.Hour)
+	r.must(r.prepareFirefox())
+	for _, want := range []string{"youtube.com", "youtu.be", "reddit.com"} {
+		if !slices.Contains(r.os.noDoH, want) {
+			t.Fatalf("%s missing from %v", want, r.os.noDoH)
+		}
+	}
+	if slices.Contains(r.os.noDoH, "www.youtube.com") {
+		t.Fatal("a parent covers its subdomains")
+	}
+	asks := func() bool { return r.view()["restartFirefox"].(bool) }
+	if !asks() {
+		t.Fatal("a Firefox from before should be restarted")
+	}
+	r.os.ffStart = r.now().Add(time.Second)
+	r.must(r.prepareFirefox())
+	if asks() {
+		t.Fatal("restarted, so nothing to say")
+	}
+	r.pass(time.Minute)
+	r.must(r.setSites(r.st.Sites[:3]))
+	if asks() {
+		t.Fatal("taking sites off needs no restart")
+	}
+	r.must(r.setSites(append(slices.Clone(r.st.Sites), Site{Domain: "news.com", On: true})))
+	if !asks() {
+		t.Fatal("a new site needs a restart")
 	}
 }

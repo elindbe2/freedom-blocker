@@ -4,7 +4,6 @@ import (
 	"encoding/binary"
 	"fmt"
 	"net/netip"
-	"slices"
 	"strings"
 	"unsafe"
 
@@ -18,7 +17,6 @@ var (
 	nsiSetParameters          = windows.NewLazySystemDLL("nsi.dll").NewProc("NsiSetAllParameters")
 	tcpModule                 = moduleID{Length: 24, Type: 1, GUID: windows.GUID{Data1: 0xeb004a03, Data2: 0x9b1a, Data3: 0x11d4, Data4: [8]byte{0x91, 0x23, 0x00, 0x50, 0x04, 0x77, 0x59, 0xbc}}}
 	quicRule                  = "name=Freedom Blocker: pause QUIC (first minute of a block)"
-	fenceRule                 = "name=Freedom Blocker: Firefox %d (start of a block)"
 	portOf                    = func(b []byte) uint16 { return binary.BigEndian.Uint16(b) }
 	_                platform = winPlatform{}
 )
@@ -130,58 +128,4 @@ func (winPlatform) pauseQUIC(on bool) error {
 		return firewall(quicRule)
 	}
 	return firewall(quicRule, "protocol=UDP", "remoteport=443")
-}
-
-// Chrome, Edge and their relatives look addresses up again when the hosts file changes. These don't.
-var firefoxes = []string{"firefox.exe", "librewolf.exe", "waterfox.exe", "zen.exe", "floorp.exe", "palemoon.exe"}
-
-func (winPlatform) fence(addrs []netip.Addr) error {
-	for i := range firefoxes {
-		firewall(fmt.Sprintf(fenceRule, i))
-	}
-	if len(addrs) == 0 {
-		return nil
-	}
-	list := make([]string, len(addrs))
-	for i, a := range addrs {
-		list[i] = a.String()
-	}
-	for i, path := range running(firefoxes) {
-		if i == len(firefoxes) {
-			break
-		}
-		if err := firewall(fmt.Sprintf(fenceRule, i), "program="+path, "remoteip="+strings.Join(list, ",")); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// running returns the full paths of running programs with any of these names.
-func running(names []string) (paths []string) {
-	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
-	if err != nil {
-		return nil
-	}
-	defer windows.CloseHandle(snap)
-	p := windows.ProcessEntry32{}
-	p.Size = uint32(unsafe.Sizeof(p))
-	for err = windows.Process32First(snap, &p); err == nil; err = windows.Process32Next(snap, &p) {
-		if !slices.Contains(names, strings.ToLower(windows.UTF16ToString(p.ExeFile[:]))) {
-			continue
-		}
-		h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, p.ProcessID)
-		if err != nil {
-			continue
-		}
-		buf := make([]uint16, 1024)
-		n := uint32(len(buf))
-		if windows.QueryFullProcessImageName(h, 0, &buf[0], &n) == nil {
-			if path := windows.UTF16ToString(buf[:n]); !slices.Contains(paths, path) {
-				paths = append(paths, path)
-			}
-		}
-		windows.CloseHandle(h)
-	}
-	return paths
 }

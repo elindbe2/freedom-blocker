@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [unit, lifecycle, chrome, edge, firefox, defender, probe-doh, probe-long, probe-net]
+        part: [unit, lifecycle, chrome, edge, firefox plain, firefox secure, defender]
     name: ${{ matrix.part }}
     runs-on: windows-latest
     timeout-minutes: 12
@@ -29,14 +29,11 @@ jobs:
       - name: Python packages
         if: matrix.part != 'unit' && matrix.part != 'defender'
         run: pip install --disable-pip-version-check -q selenium pillow
-      - name: Probe
-        if: startsWith(matrix.part, 'probe-')
-        run: python test/probe.py $("${{ matrix.part }}".Substring(6))
       - name: Install, attack, uninstall
         if: matrix.part == 'lifecycle'
         run: python test/lifecycle.py
       - name: Real browser
-        if: contains(fromJSON('["chrome","edge","firefox"]'), matrix.part)
+        if: contains(fromJSON('["chrome","edge","firefox plain","firefox secure"]'), matrix.part)
         run: python test/browser.py ${{ matrix.part }}
       - name: Defender, with real-time protection on
         if: matrix.part == 'defender'

@@ -15,15 +15,17 @@ import (
 // for working on it from Linux or a Mac.
 type devPlatform struct{ began time.Time }
 
-func (d devPlatform) uptime() time.Duration  { return time.Since(d.began) }
-func (devPlatform) flushDNS()                {}
-func (devPlatform) trust([]byte) error       { return nil }
-func (devPlatform) trusted([]byte) bool      { return true }
-func (devPlatform) sinkAddress(bool) error   { return nil }
-func (devPlatform) connections() []conn      { return nil }
-func (devPlatform) closeConn(conn) error     { return nil }
-func (devPlatform) pauseQUIC(bool) error     { return nil }
-func (devPlatform) fence([]netip.Addr) error { return nil }
+func (d devPlatform) uptime() time.Duration                  { return time.Since(d.began) }
+func (devPlatform) flushDNS()                                {}
+func (devPlatform) trust([]byte) error                       { return nil }
+func (devPlatform) trusted([]byte) bool                      { return true }
+func (devPlatform) sinkAddress(bool) error                   { return nil }
+func (devPlatform) connections() []conn                      { return nil }
+func (devPlatform) closeConn(conn) error                     { return nil }
+func (devPlatform) pauseQUIC(bool) error                     { return nil }
+func (devPlatform) fence([]netip.Addr) error                 { return nil }
+func (devPlatform) excludeFromDoH(old, names []string) error { return nil }
+func (devPlatform) firefoxOpenSince(time.Time) bool          { return os.Getenv("OLD_FIREFOX") != "" }
 
 func main() {
 	dir := filepath.Join(os.TempDir(), "freedom-blocker-dev")

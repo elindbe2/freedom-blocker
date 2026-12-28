@@ -105,6 +105,7 @@ code{font-family:Consolas,monospace;overflow-wrap:anywhere}
 
 <div class="wrap">
   <p class="note" id="problem" role="status" hidden></p>
+  <p class="note" id="firefox" role="status" hidden>Firefox was open before your list of sites was set up. Close all its windows and open it again, or its Secure DNS could get round a block.</p>
   <div class="cols">
     <section>
       <div class="hd"><h2>Things to do besides YouTube</h2><button class="btn" id="pick">Pick one for me</button></div>
@@ -164,7 +165,7 @@ function draw(){
   $('ask').textContent=n?'Block '+n+' for':'Pick a site to block below';
   $('start').disabled=!n;
   $('stop').hidden=S.locked||!S.active;$('locked').hidden=!S.locked;
-  show('problem',S.problem);
+  show('problem',S.problem);$('firefox').hidden=!S.restartFirefox;
   drawThings();drawSites();redrawInputs();
 }
 function redrawInputs(){if(!S)return;$('showList').checked=S.showList;drawSites()}

@@ -26,6 +26,16 @@ def certs():
     return ps("@(Get-ChildItem Cert:/LocalMachine/Root | Where-Object Subject -like '*Freedom Blocker*').Count")
 
 
+def policy():
+    """Sites Firefox keeps out of its Secure DNS."""
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, POLICY + r"\Firefox\DNSOverHTTPS\ExcludedDomains") as k:
+            return sorted(winreg.EnumValue(k, i)[1] for i in range(winreg.QueryInfoKey(k)[1]))
+    except OSError:
+        return []
+
+
+POLICY = r"SOFTWARE\Policies\Mozilla"
 SHORTCUTS = [r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Freedom Blocker.url", r"C:\Users\Public\Desktop\Freedom Blocker.url"]
 blocked = lambda: resolves("www.youtube.com") == [SINK]
 
@@ -38,6 +48,9 @@ run("schtasks", "/Create", "/TN", "FreedomBlockerEnforcer", "/SC", "ONSTART", "/
 run("reg", "add", r"HKLM\SOFTWARE\Classes\freedomblocker\shell\open\command", "/ve", "/d", "x", "/f")
 with open(HOSTS, "ab") as f:
     f.write(f"{OLD_BEGIN}\r\n0.0.0.0 youtube.com\r\n{OLD_END}\r\n".encode())
+
+had_policy = key(POLICY)
+run("reg", "add", "HKLM\\" + POLICY + r"\Firefox\DNSOverHTTPS\ExcludedDomains", "/v", "1", "/d", "intranet.example", "/f")
 
 # Double-click, read the box, press OK.
 p = subprocess.Popen([EXE])
@@ -62,6 +75,8 @@ check("starts with Windows", "AUTO_START" in run("sc", "qc", "FreedomBlocker")[1
 check("one certificate of ours", certs() == "1", certs())
 acl = run("icacls", os.path.join(DATA, "page-key.pem"))[1]
 check("ordinary users can't read the page's key", "Users" not in acl and "Everyone" not in acl, " ".join(acl.split())[:200])
+check("Firefox's Secure DNS skips the listed sites, and an entry that was there stays",
+      {"intranet.example", "youtube.com", "youtu.be"} <= set(policy()), policy()[:6])
 s = api("state")
 check("starts with a list of things to do", len(s["things"]) >= 8, len(s["things"]))
 check("YouTube is on to start with", [x["name"] for x in s["sites"] if x["on"]] == ["YouTube"])
@@ -114,11 +129,16 @@ def clean(label):
 
 
 clean("forced")
+check("forced: someone else's Firefox entry is kept", policy() == ["intranet.example"], policy())
+run("reg", "delete", "HKLM\\" + POLICY + r"\Firefox\DNSOverHTTPS", "/f")
+if not had_policy:
+    run("reg", "delete", "HKLM\\" + POLICY, "/f")
 code, out = run(EXE, "install", "--yes")
 check("reinstalls straight away", code == 0, out)
 api("start", {"minutes": 30})
 code, out = run(PROGRAM, "uninstall", "--yes")  # what Windows Settings runs
 check("uninstalls from the installed copy, ending an unlocked block", code == 0, out)
 clean("normal")
+check("normal: Firefox's policy is gone", not policy() and key(POLICY) == had_policy, had_policy)
 info("left in Program Files until restart", os.listdir(os.path.dirname(PROGRAM)) if os.path.exists(os.path.dirname(PROGRAM)) else "nothing")
 finish()
