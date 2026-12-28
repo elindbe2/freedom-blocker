@@ -40,7 +40,7 @@ def visit(d, url):
 
 
 LIST = "Things to do besides YouTube"
-MINUTES = 30 if firefox else 1
+MINUTES = 25 if firefox else 1
 SLOW = 170 if firefox else 20  # Firefox goes on trying addresses it remembers
 NEW = """const f=arguments[arguments.length-1];
 fetch('/robots.txt?'+Math.random(),{cache:'no-store'}).then(r=>f(r.status),()=>f('failed'))"""
