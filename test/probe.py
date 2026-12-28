@@ -2,15 +2,17 @@
 import glob, re, time
 os_env = __import__("os").environ
 os_env["MOZ_LOG"] = "timestamp,sync,nsNotifyAddr:5,nsHostResolver:5"
-os_env["MOZ_LOG_FILE"] = r"C:\moz"
+DIR = os_env["TEMP"] + r"\ffmoz"
+__import__("os").makedirs(DIR, exist_ok=True)
+os_env["MOZ_LOG_FILE"] = DIR + r"\moz"
 from selenium import webdriver
 from common import *
 
 d = webdriver.Firefox(service=webdriver.FirefoxService(os.environ["GECKOWEBDRIVER"] + r"\geckodriver.exe"))
 d.set_page_load_timeout(25)
 d.get("https://www.youtube.com/")
-info("logs", glob.glob(r"C:\moz*"))
-log = [f for f in glob.glob(r"C:\moz*") if "child" not in f][0]
+info("logs", glob.glob(DIR + r"\*"))
+log = [f for f in glob.glob(DIR + r"\*") if "child" not in f][0]
 pos = 0
 
 
