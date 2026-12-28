@@ -91,6 +91,17 @@ func (r *rig) load(dir string) {
 	r.Cleanup(func() { e.mu.Lock(); e.closeSink(); e.mu.Unlock() })
 }
 
+// These take the lock the way the dashboard does.
+func (r *rig) locked(f func() error) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return f()
+}
+func (r *rig) start(m int, lock bool) error {
+	return r.locked(func() error { return r.Engine.start(m, lock) })
+}
+func (r *rig) stop() error { return r.locked(r.Engine.stop) }
+
 func (r *rig) pass(d time.Duration) { r.os.up += d; r.clock = r.clock.Add(d); r.tick() }
 func (r *rig) hosts() string        { b, _ := os.ReadFile(r.hostsPath); return string(b) }
 func (r *rig) must(err error) {
