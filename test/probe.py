@@ -3,9 +3,7 @@ import ctypes, struct, time
 from selenium import webdriver
 from common import *
 
-o = webdriver.FirefoxOptions()
-o.add_argument("-remote-allow-system-access")
-d = webdriver.Firefox(options=o, service=webdriver.FirefoxService(os.environ["GECKOWEBDRIVER"] + r"\geckodriver.exe"))
+d = webdriver.Firefox(service=webdriver.FirefoxService(os.environ["GECKOWEBDRIVER"] + r"\geckodriver.exe", service_args=["--allow-system-access"]))
 d.set_page_load_timeout(25)
 d.set_script_timeout(8)
 d.get("https://www.youtube.com/")
