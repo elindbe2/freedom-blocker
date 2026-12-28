@@ -72,6 +72,7 @@ type Engine struct {
 	sink                []*http.Server
 	sinkRetry           time.Duration
 	saved               time.Duration
+	dirty               bool   // a block ended and that hasn't been written down yet
 	problem             string // shown on the dashboard
 	onChange            func() // called, unlocked, after each tick and request
 }
@@ -119,7 +120,7 @@ func (e *Engine) save() error {
 	if err := os.WriteFile(path+".new", data, 0o600); err != nil {
 		return err
 	}
-	e.saved = e.os.uptime()
+	e.saved, e.dirty = e.os.uptime(), false
 	return os.Rename(path+".new", path)
 }
 
@@ -136,7 +137,7 @@ func (e *Engine) settle() {
 	}
 	b.Left, b.Up, b.Wall = b.Left-passed, up, wall
 	if b.Left <= 0 {
-		e.st.Block = nil
+		e.st.Block, e.dirty = nil, true
 		log.Print("block finished")
 	}
 }
@@ -146,9 +147,8 @@ func (e *Engine) tick() {
 	defer e.changed()
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	was := e.st.Block != nil
 	e.settle()
-	if was && (e.st.Block == nil || e.os.uptime()-e.saved > time.Minute) {
+	if e.dirty || (e.st.Block != nil && e.os.uptime()-e.saved > time.Minute) {
 		if err := e.save(); err != nil {
 			log.Printf("save: %v", err)
 		}
