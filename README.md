@@ -1,113 +1,66 @@
 # Freedom Blocker
 
-A website blocker for Windows in the spirit of Freedom.to. It blocks sites in **every browser
-and app**, for a set time or on a schedule, and with locked mode you can't back out.
-Everything runs and is stored on your PC: no account, no server, no subscription.
+Blocks the websites you choose, in every browser on a Windows PC, for as long as you choose. When you
+open a blocked site you get your own list instead: **Things to do besides YouTube**.
 
-## Features
-
-- **Block lists:** comes with Social media, News, Video & streaming, Forums and Shopping; edit
-  them or make your own
-- **Sessions:** block one or more lists (plus any extra sites) for a few minutes up to 30 days.
-  Extend a running session with +15 min or +1 hour.
-- **Schedules:** recurring blocks like "weekdays 09:00 to 12:00", including overnight ones
-  ("22:00 to 06:00")
-- **Locked mode:**
-  - A locked session can be extended but not stopped.
-  - A locked schedule can't be edited, turned off or deleted while it's running.
-  - The lists it uses can gain sites but not lose them while it runs.
-- **Hard to get around:**
-  - Works in every browser, because it blocks through Windows itself.
-  - Rebooting doesn't end a block, and the hosts file is put back if you edit it.
-  - Setting the Windows clock forward doesn't end a block early.
-- Each site also blocks `www.`, `m.`, `old.` and similar subdomains, plus sister domains for
-  the big ones (x.com and twitter.com, youtube.com and youtu.be, reddit.com and redd.it, ...)
+It's one program with a web page for its controls. No account, no server, nothing sent anywhere.
 
 ## Install
 
-1. Download this repo: **Code → Download ZIP** on GitHub. Before unzipping, right-click the
-   zip → **Properties** → tick **Unblock** if it's there.
-2. Move the `windows` folder somewhere permanent, e.g. `C:\Tools\FreedomBlocker`.
-3. Double-click **`Freedom Blocker.bat`** and say Yes to the admin prompt.
+1. Run `FreedomBlocker.exe` (Windows 10 or 11).
+2. Windows may say it "protected your PC", because the program isn't signed. Choose **More info**, then **Run anyway**.
+3. Press **OK**, then **Yes** when Windows asks for permission.
 
-The window has three tabs:
+Your browser opens the page at <http://localhost:7373/>. Bookmark it, or use the shortcut on the desktop or
+Start menu. Add `?minutes=30` to the address for a bookmark that has a length already picked.
 
-- **Block:** what's running now, and starting a session.
-- **Lists:** your block lists.
-- **Schedules:** recurring blocks.
+If you had the earlier PowerShell version, installing this one removes it.
 
-If no window appears, run **`Troubleshoot.bat`** instead. It opens the app from a visible
-PowerShell window that stays open, so any error can be read. Errors are also logged to
-`C:\ProgramData\FreedomBlocker\FreedomBlocker-error.log`.
+## Use
 
-Restart your browser after a block starts: tabs that are already open can keep working for a
-minute or two because browsers reuse open connections.
+- Pick a length and press **Start blocking**. Tick **Lock it** if you don't want to be able to stop early.
+- **Sites to block** starts with YouTube on. Switch on others or add your own. While a block is running you
+  can add sites but not take them off.
+- **Things to do besides YouTube** is yours to edit. An entry can have a link. **Pick one for me** chooses.
 
-## Bookmarks
+## Good to know
 
-Freedom Blocker can be started from browser bookmarks in Chrome, Edge or Firefox. It registers
-`freedomblocker://` links with Windows the first time you open the window.
+- Tabs that were already open stop working when they next load something, so a video that has already
+  loaded may play on. Reload the tab to get the list.
+- It blocks the site's main address plus `www.`, `m.` and the other addresses known for the big sites. The
+  Windows hosts file has no wildcards, so for a site with unusual subdomains, add those too.
+- A VPN or proxy that looks up addresses itself can get round it.
+- A locked block survives restarts, clock changes, editing the hosts file and killing the program. You're
+  still the administrator of your own PC, so it's a strong speed bump rather than a prison.
 
-- **Open the window:** make a bookmark whose URL is `freedomblocker://open`.
-- **Start a preset block in one click:** on the Block tab, tick the lists and set the length and
-  Locked, then click **Copy as bookmark**. Add a bookmark and paste the copied link as its URL.
-  For example:
+## What it changes on the PC
 
-  ```
-  freedomblocker://start?lists=Social%20media,Forums&hours=1&locked=1
-  freedomblocker://start?lists=all&hours=4
-  freedomblocker://start?sites=reddit.com,x.com&minutes=25
-  ```
+- A Windows service, `FreedomBlocker`, that starts with Windows.
+- A marked section in the hosts file while a block is running. Everything else in the file is left alone.
+- A certificate in Windows' trusted list, so that browsers accept your list at `https://www.youtube.com`.
+  It's made on your PC, it's limited to the sites on your list, and the key that signed it is thrown away at
+  once, so it can't be used to vouch for anything else. Turn off **Show my list in place of blocked sites** to
+  remove it. Sites are still blocked, but you see the browser's error page.
+- While a site is blocked, requests for it reach this program instead. It answers with your list and doesn't
+  store or log them.
+- Files in `C:\Program Files\FreedomBlocker` and `C:\ProgramData\FreedomBlocker`.
 
-  Options: `lists` (names from the Lists tab, comma-separated, or `all`), `sites`, `hours`,
-  `minutes`, `locked=1`.
+## Remove
 
-The first time you click one, the browser asks whether to open Freedom Blocker: tick
-**Always allow**. Windows then shows its admin prompt, and Freedom Blocker asks you to confirm
-before it starts blocking, so a website can't start a block without you knowing. Links can only
-open the app or start a block, never stop one.
+Windows Settings, Apps, Freedom Blocker, Uninstall. This waits for a locked block to finish. If you
+must remove it during one, run this in a terminal opened as administrator:
 
-For a summary in a terminal: `powershell -ExecutionPolicy Bypass -File FreedomBlocker.ps1 -Status`
-
-## How it works
-
-- Blocked domains point at `0.0.0.0` / `::` in `C:\Windows\System32\drivers\etc\hosts`, inside a
-  marked section. Windows and all major browsers (Chrome, Edge, Firefox, Brave, Opera) read this
-  file before DNS, even with "Secure DNS" turned on.
-- A scheduled task, `FreedomBlockerEnforcer`, runs as SYSTEM every minute and at boot and logon.
-  It applies whatever is due and undoes edits to the hosts file. It removes itself when no
-  session is left to finish and no schedule is on. If it's deleted while needed, opening the
-  app puts it back.
-- Block times run on Windows' uptime counter, which the clock setting doesn't touch. Small
-  differences from normal clock syncing are absorbed at most once an hour. After a reboot the
-  clock is trusted again, but time never moves backwards.
-- Data lives in `C:\ProgramData\FreedomBlocker`:
-  - `config.json`: lists and schedules
-  - `sessions.json`: sessions
-  - `enforcer.log`: a log of what the task did
-
-  Settings from the first version (one site list and a running session) are picked up automatically.
-
-## Limits, honestly
-
-This is friction, not a prison. You're an administrator on your own laptop, so you can always
-get around it with enough effort. That's true of Freedom too.
-
-- The hosts file has no wildcards, so an unusual subdomain isn't blocked unless you add it.
-- VPNs, Tor and browser VPN or proxy features that do their own DNS skip the hosts file.
-- An admin can delete the task or edit the files in `C:\ProgramData\FreedomBlocker`.
-- Setting the clock forward and then rebooting does get past the clock protection.
-- Windows Defender occasionally flags hosts-file edits for very popular domains. If it does,
-  allow the change in Windows Security.
-
-`Emergency Uninstall.bat` (run as administrator) ends everything and removes the app. It makes
-you type a sentence first, on purpose.
-
-## Tests
-
-Both test suites run on any OS with PowerShell 7:
-
-```bash
-pwsh -NoProfile -File tests/FreedomBlocker.Tests.ps1   # blocking, schedules, locks, clock, links
-pwsh -NoProfile -File tests/GuiSmoke.Tests.ps1         # builds the window with stand-in WinForms classes and clicks through it
 ```
+"C:\Program Files\FreedomBlocker\FreedomBlocker.exe" uninstall --force
+```
+
+## Build and test
+
+`./build.sh` makes `dist/FreedomBlocker.exe` from Linux, a Mac or Windows; it needs only Go.
+`go run .` on Linux or a Mac serves the page against a throwaway hosts file, for working on the design.
+
+Every push is tested on a real Windows machine by GitHub Actions: installing with a double-click, blocking in
+Chrome, Edge and Firefox, trying to get round a locked block, a Defender scan, and uninstalling.
+
+The starting list is `defaults/things.json`. A `defaults/things.local.json` next to it is used instead if
+there is one, and is never committed.

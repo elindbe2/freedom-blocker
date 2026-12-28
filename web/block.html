@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Things to do besides {{.Site}}</title>
+<style nonce="{{.Nonce}}">
+:root{color-scheme:light dark;--bg:light-dark(#ffcd00,#141414);--ink:light-dark(#141414,#ffcd00);--soft:light-dark(#4d3f00,#cdb04a);--line:light-dark(#141414,#5e4f10);--sign:Bahnschrift,"DIN Alternate","Segoe UI",system-ui,sans-serif}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:var(--bg);color:var(--ink);font:18px/1.45 "Segoe UI",system-ui,sans-serif}
+main{max-width:1080px;margin:0 auto;padding:clamp(28px,6vw,72px) clamp(20px,5vw,56px)}
+h1{margin:0;font:700 clamp(38px,7vw,76px)/1.02 var(--sign);max-width:13ch;text-wrap:balance;overflow-wrap:anywhere}
+p{margin:18px 0 0}
+ul{list-style:none;margin:clamp(28px,4vw,44px) 0 0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,400px),1fr));column-gap:48px;border-top:3px solid var(--line)}
+li{border-bottom:1px solid var(--line);font:600 23px/1.25 var(--sign);transition:opacity .2s}
+li>*{display:block;padding:15px 0}
+a{color:inherit;text-underline-offset:5px;text-decoration-thickness:2px}
+ul.picked li{opacity:.5}
+ul.picked li.it{opacity:1}
+li.it>*{background:var(--ink);color:var(--bg);padding-inline:14px}
+.row{display:flex;flex-wrap:wrap;align-items:center;gap:14px 24px;margin-top:32px}
+button{font:600 18px "Segoe UI",system-ui,sans-serif;min-height:50px;padding:0 24px;border:0;border-radius:8px;background:var(--ink);color:var(--bg);cursor:pointer}
+:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+.row a{color:var(--soft)}
+.framed main{padding:20px}.framed h1{font-size:26px;max-width:none}.framed ul,.framed .row{display:none}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+  <h1 id="h">Things to do besides {{.Site}}</h1>
+  <p id="when" data-left="{{.LeftMs}}" data-site="{{.Site}}"></p>
+  <ul id="list">{{range .Things}}<li>{{if .Link}}<a href="{{.Link}}">{{.Text}}</a>{{else}}<span>{{.Text}}</span>{{end}}</li>{{end}}</ul>
+  <div class="row">{{if .Things}}<button id="pick">Pick one for me</button>{{end}}<a href="{{.Dashboard}}">Open Freedom Blocker</a></div>
+</main>
+<script nonce="{{.Nonce}}">
+const $=i=>document.getElementById(i),w=$('when'),site=w.dataset.site,end=Date.now()+Number(w.dataset.left);
+if(self!==top){document.documentElement.classList.add('framed');$('h').textContent=site+' is blocked'}
+const clock=new Date(end).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
+function tick(){
+  const m=Math.ceil((end-Date.now())/60000);
+  if(m<=0){w.textContent='Time’s up. ';const a=document.createElement('a');a.href=location.href;a.textContent='Open '+site+' again';w.append(a);clearInterval(t);return}
+  w.textContent=site[0].toUpperCase()+site.slice(1)+' is blocked until '+clock+', '+(m>=60?Math.floor(m/60)+' hr'+(m%60?' '+m%60+' min':''):m+' min')+' from now.';
+}
+const t=setInterval(tick,1000);tick();
+let last=-1;
+$('pick')?.addEventListener('click',()=>{
+  const l=[...$('list').children];let i;do i=Math.floor(Math.random()*l.length);while(l.length>1&&i===last);last=i;
+  $('list').classList.add('picked');l.forEach((x,n)=>x.classList.toggle('it',n===i));
+  l[i].scrollIntoView({block:'nearest'});$('pick').textContent='Pick another';
+});
+</script>
+</body>
+</html>

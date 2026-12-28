@@ -4,38 +4,55 @@ on:
     branches: ["claude/clever-hypatia-4t598b"]
 permissions:
   contents: read
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
 jobs:
-  probe:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [unit, lifecycle, chrome, edge, firefox, defender]
+    name: ${{ matrix.part }}
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 12
     steps:
-      - name: Probe
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: "1.24" }
+      - name: Build
+        shell: bash
+        run: ./build.sh
+      - name: Unit tests
+        if: matrix.part == 'unit'
+        run: go vet . ; go test .
+      - name: Python packages
+        if: matrix.part != 'unit' && matrix.part != 'defender'
+        run: pip install --disable-pip-version-check -q selenium pillow
+      - name: Install, attack, uninstall
+        if: matrix.part == 'lifecycle'
+        run: python test/lifecycle.py
+      - name: Real browser
+        if: contains(fromJSON('["chrome","edge","firefox"]'), matrix.part)
+        run: python test/browser.py ${{ matrix.part }}
+      - name: Defender, with real-time protection on
+        if: matrix.part == 'defender'
         shell: pwsh
         run: |
-          $ErrorActionPreference = 'Continue'
-          function Show($k, $v) { Write-Output "::notice title=$k::$(($v | Out-String).Trim() -replace "`r?`n", ' | ')" }
-          Show 'os' ((Get-CimInstance Win32_OperatingSystem).Caption + ' ' + (Get-CimInstance Win32_OperatingSystem).Version)
-          Show 'chrome' (Get-Item 'C:\Program Files\Google\Chrome\Application\chrome.exe').VersionInfo.ProductVersion
-          Show 'edge' (Get-Item 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe').VersionInfo.ProductVersion
-          Show 'firefox' (Get-Item 'C:\Program Files\Mozilla Firefox\firefox.exe').VersionInfo.ProductVersion
-          Show 'drivers' "$env:CHROMEWEBDRIVER $env:EDGEWEBDRIVER $env:GECKOWEBDRIVER"
-          Show 'defender' (Get-MpComputerStatus | Select-Object AMRunningMode, AntivirusEnabled, RealTimeProtectionEnabled, AntivirusSignatureLastUpdated | Format-List)
-          Show 'ports' (Get-NetTCPConnection -State Listen | Where-Object LocalPort -in 80,443 | Select-Object LocalAddress, LocalPort, OwningProcess)
-          Show 'session' ([System.Diagnostics.Process]::GetCurrentProcess().SessionId)
-          Show 'youtube before' (Resolve-DnsName www.youtube.com -Type A_AAAA -ErrorAction SilentlyContinue | Select-Object Type, IPAddress -First 6)
-          Show 'youtube http' (curl.exe -sS -o NUL -w '%{http_code}' https://www.youtube.com/ 2>&1)
-          Add-Content C:\Windows\System32\drivers\etc\hosts "`r`n127.66.0.1 www.youtube.com"
-          ipconfig /flushdns | Out-Null
-          Show 'A with hosts' (Resolve-DnsName www.youtube.com -Type A | Select-Object Type, IPAddress)
-          Show 'AAAA with hosts' (Resolve-DnsName www.youtube.com -Type AAAA -ErrorAction SilentlyContinue | Select-Object Type, IPAddress, NameHost)
-          Show 'getaddrinfo' ([Net.Dns]::GetHostAddresses('www.youtube.com') | ForEach-Object { "$_" })
-          Show 'getaddrinfo v6' (& { try { [Net.Dns]::GetHostAddresses('www.youtube.com', 'InterNetworkV6') | ForEach-Object { "$_" } } catch { $_.Exception.Message } })
-          $l = [Net.Sockets.TcpListener]::new([Net.IPAddress]'127.66.0.1', 443); $l.Start()
-          Show 'bind 127.66.0.1:443' $l.LocalEndpoint
-          $l.Stop()
-          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-          $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds
-          $bmp = [Drawing.Bitmap]::new($b.Width, $b.Height); [Drawing.Graphics]::FromImage($bmp).CopyFromScreen(0, 0, 0, 0, $bmp.Size); $bmp.Save("$pwd\screen.png")
-          Show 'screen' "$b $((Get-Item screen.png).Length) bytes"
-      - uses: actions/upload-artifact@v4
-        with: { name: probe, path: screen.png }
+          Set-MpPreference -DisableRealtimeMonitoring $false -MAPSReporting Advanced -SubmitSamplesConsent NeverSend
+          Remove-MpPreference -ExclusionPath (Get-MpPreference).ExclusionPath -ErrorAction SilentlyContinue
+          Start-Sleep 5
+          Get-MpComputerStatus | Format-List RealTimeProtectionEnabled, BehaviorMonitorEnabled, AntivirusSignatureVersion
+          $exe = (Resolve-Path dist/FreedomBlocker.exe).Path
+          & "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" -Scan -ScanType 3 -File $exe -DisableRemediation
+          "scan exit code $LASTEXITCODE (0 means nothing found)"
+          $scan = $LASTEXITCODE
+          $p = Start-Process $exe 'install --yes' -Wait -PassThru
+          "install exit code $($p.ExitCode)"
+          Invoke-RestMethod http://127.0.0.1:7373/api/start -Method Post -Headers @{'X-Freedom-Blocker' = '1'} -Body '{"minutes":30}' | Select-Object active, leftMs, problem
+          Start-Sleep 25
+          $s = Invoke-RestMethod http://127.0.0.1:7373/api/state
+          "after 25 s: active=$($s.active) problem=$($s.problem) resolves to $([Net.Dns]::GetHostAddresses('www.youtube.com') -join ',')"
+          $t = Get-MpThreatDetection
+          "threat detections: $(@($t).Count)"; $t | Format-List
+          if ($scan -ne 0 -or $p.ExitCode -ne 0 -or -not $s.active -or $t) { exit 1 }

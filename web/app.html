@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Freedom Blocker</title>
+<link rel="icon" href="/icon.png">
+<style nonce="{{.Nonce}}">
+:root{color-scheme:light dark;--bg:light-dark(#fff,#161616);--ink:light-dark(#161616,#f1f1ee);--mut:light-dark(#5b5b57,#a9a9a3);--line:light-dark(#dcdcd6,#353533);--soft:light-dark(#f2f2ee,#232322);--sign:#ffcd00;--on:#141414;--bad:light-dark(#a8201a,#ff9c92);--head:Bahnschrift,"DIN Alternate","Segoe UI",system-ui,sans-serif}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Segoe UI",system-ui,sans-serif}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer;border:0;background:none;padding:0}
+[hidden]{display:none!important}
+:focus-visible{outline:3px solid light-dark(#1d5fd1,#8db8ff);outline-offset:2px}
+.wrap{max-width:1040px;margin:0 auto;padding:0 clamp(16px,4vw,32px)}
+h1,h2{margin:0;font-family:var(--head);line-height:1.1}
+h2{font-size:26px}
+/* the sign: everything about the block itself */
+.sign{color-scheme:light;background:var(--sign);color:var(--on);--mut:#4d3f00}
+.sign .wrap{padding-block:20px clamp(28px,5vw,48px)}
+.brand{font:600 17px var(--head);margin:0 0 clamp(20px,4vw,36px)}
+.sign h1{font-size:clamp(34px,5.6vw,58px);text-wrap:balance;overflow-wrap:anywhere}
+.times{display:flex;flex-wrap:wrap;gap:8px;margin:24px 0 18px;border:0;padding:0}
+.times label{position:relative}
+.times input[type=radio]{position:absolute;opacity:0;inset:0;width:100%;height:100%;margin:0;cursor:pointer}
+.times span{display:block;min-height:52px;line-height:48px;padding:0 20px;border:2px solid var(--on);border-radius:8px;font:600 19px/48px var(--head)}
+.times :checked+span{background:var(--on);color:var(--sign)}
+.times :focus-visible+span{outline:3px solid #1d5fd1;outline-offset:2px}
+.own{display:flex;align-items:center;gap:8px;font:600 19px var(--head)}
+.own input{width:84px;height:52px;border:2px solid var(--on);border-radius:8px;background:transparent;padding:0 10px;font:600 19px var(--head);text-align:center}
+.own input:focus-visible{outline-color:#1d5fd1}
+.lock{display:flex;gap:10px;align-items:center;min-height:44px;width:fit-content;cursor:pointer}
+.lock input{width:22px;height:22px;accent-color:#141414;margin:0;flex:none}
+.big{min-height:58px;padding:0 30px;border-radius:8px;background:var(--on);color:var(--sign);font:600 21px var(--head)}
+.go{margin-top:14px}
+#left{font:700 clamp(76px,17vw,170px)/.95 var(--head);font-variant-numeric:tabular-nums;margin:10px 0 0}
+.acts{display:flex;flex-wrap:wrap;gap:10px 20px;align-items:center;margin-top:22px}
+.plain{min-height:44px;font-weight:600;text-decoration:underline;text-underline-offset:4px}
+.err{color:var(--bad);font-weight:600;margin:12px 0 0}
+.sign .err{color:#8f120c}
+.note{background:var(--soft);border-left:4px solid var(--bad);padding:12px 16px;margin:24px 0 0}
+/* the two lists */
+.cols{display:grid;gap:48px;padding-block:clamp(32px,5vw,52px)}
+@media(min-width:860px){.cols{grid-template-columns:minmax(0,7fr) minmax(0,5fr);gap:72px}}
+.hd{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 20px;margin-bottom:12px}
+.btn{min-height:44px;padding:0 18px;border-radius:8px;background:var(--ink);color:var(--bg);font-weight:600}
+ul{list-style:none;margin:0;padding:0;border-top:2px solid var(--ink)}
+li{display:flex;align-items:center;gap:4px 12px;border-bottom:1px solid var(--line);min-height:52px}
+.t{flex:1;padding:10px 0;font-size:18px;line-height:1.35;overflow-wrap:anywhere}
+.t a{color:inherit;text-underline-offset:4px}
+li.it{background:var(--sign);color:var(--on);padding-inline:14px}
+.sm{flex:none;min-height:44px;padding:0 6px;color:var(--mut);font-size:15px}
+.sm:hover{color:var(--ink);text-decoration:underline}
+li.it .sm{color:var(--on)}
+form{display:flex;flex-wrap:wrap;gap:8px;padding:12px 0;width:100%}
+.in{flex:1 1 200px;height:46px;padding:0 12px;border:1px solid var(--mut);border-radius:8px;background:var(--bg);color:var(--ink)}
+.sw{flex:1;display:flex;align-items:center;gap:12px;min-height:52px;cursor:pointer}
+.sw>span{flex:1}
+.sw small{display:block;color:var(--mut);font-size:14px;line-height:1.2}
+.sw input{appearance:none;width:46px;height:26px;border-radius:13px;background:light-dark(#8c8c86,#666);position:relative;margin:0;flex:none;cursor:inherit;transition:background .15s}
+.sw input::after{content:"";position:absolute;width:20px;height:20px;border-radius:50%;background:#fff;left:3px;top:3px;transition:left .15s}
+.sw input:checked{background:var(--ink)}
+.sw input:checked::after{left:23px;background:var(--sign)}
+.sw input:disabled{opacity:.5}
+.set{margin-top:40px}
+.set p,.foot{color:var(--mut);font-size:15px}
+.set p{margin:0}
+.foot{border-top:1px solid var(--line);padding-block:20px 40px}
+.foot p{margin:0 0 6px;max-width:70ch}
+code{font-family:Consolas,monospace;overflow-wrap:anywhere}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<section class="sign"><div class="wrap">
+  <p class="brand">Freedom Blocker</p>
+  <form id="idle" hidden>
+    <div>
+    <h1 id="ask"></h1>
+    <fieldset class="times" id="times">
+      <label><input type="radio" name="m" value="15"><span>15 min</span></label>
+      <label><input type="radio" name="m" value="30"><span>30 min</span></label>
+      <label><input type="radio" name="m" value="60" checked><span>1 hour</span></label>
+      <label><input type="radio" name="m" value="120"><span>2 hours</span></label>
+      <label><input type="radio" name="m" value="240"><span>4 hours</span></label>
+      <div class="own">or <input id="own" inputmode="numeric" maxlength="4" aria-label="Another length, in minutes"> min</div>
+    </fieldset>
+    <label class="lock"><input type="checkbox" id="lock"><span>Lock it, so I can’t stop it early</span></label>
+    <button class="big go" id="start">Start blocking</button>
+    <p class="err" id="startErr" role="alert" hidden></p>
+    </div>
+  </form>
+  <div id="active" hidden>
+    <h1 id="what"></h1>
+    <div id="left" role="timer"></div>
+    <div class="acts">
+      <button class="big" id="more">Add 15 min</button>
+      <button class="plain" id="stop">Stop blocking</button>
+      <span id="locked">Locked. It ends by itself when the time is up.</span>
+    </div>
+    <p class="err" id="actErr" role="alert" hidden></p>
+  </div>
+</div></section>
+
+<div class="wrap">
+  <p class="note" id="problem" role="status" hidden></p>
+  <div class="cols">
+    <section>
+      <div class="hd"><h2>Things to do besides YouTube</h2><button class="btn" id="pick">Pick one for me</button></div>
+      <ul id="things"></ul>
+      <form id="addThing"><input class="in" id="newThing" maxlength="120" placeholder="Add something to do" aria-label="Something to do" autocomplete="off"><button class="btn">Add</button></form>
+      <p class="err" id="thingErr" role="alert" hidden></p>
+    </section>
+    <section>
+      <div class="hd"><h2>Sites to block</h2></div>
+      <ul id="sites"></ul>
+      <form id="addSite"><input class="in" id="newSite" placeholder="Add a site, like news.com" aria-label="Site address" autocomplete="off" spellcheck="false"><button class="btn">Add</button></form>
+      <p class="err" id="siteErr" role="alert" hidden></p>
+      <div class="set">
+        <label class="sw"><span>Show my list in place of blocked sites</span><input type="checkbox" role="switch" id="showList"></label>
+        <p>Uses a certificate made on this PC that only works for the sites above. Turn it off to remove the certificate; sites still get blocked, but you’ll see your browser’s error page.</p>
+        <p class="err" id="setErr" role="alert" hidden></p>
+      </div>
+    </section>
+  </div>
+  <footer class="foot">
+    <p>Bookmark this page to get back here. Add <code>?minutes=30</code> to the address to have a length already picked.</p>
+    <p>To remove the app, open Windows Settings, then Apps, and uninstall Freedom Blocker. Version {{.Version}}.</p>
+  </footer>
+</div>
+
+<script nonce="{{.Nonce}}">
+const $=i=>document.getElementById(i);
+let S=null,end=0,editing=-1,picked=-1;
+const show=(id,msg)=>{$(id).textContent=msg||'';$(id).hidden=!msg};
+const cap=s=>s?s[0].toUpperCase()+s.slice(1)+(/[.!?]$/.test(s)?'':'.'):s;
+async function call(name,body,errId){
+  if(errId)show(errId);
+  try{
+    const r=await fetch('/api/'+name,body?{method:'POST',headers:{'Content-Type':'application/json','X-Freedom-Blocker':'1'},body:JSON.stringify(body)}:{});
+    const j=await r.json();
+    if(!r.ok)throw Error(j.error);
+    const same=S&&JSON.stringify({...S,leftMs:0})===JSON.stringify({...j,leftMs:0});
+    S=j;end=Date.now()+(j.leftMs||0);
+    if(!same)draw();
+    clock();return true;
+  }catch(e){
+    const msg=e instanceof TypeError?'The Freedom Blocker service isn’t answering. Restart the PC, or run the installer again.':cap(e.message);
+    show(errId||'problem',msg);if(errId)redrawInputs();return false;
+  }
+}
+const el=(tag,props,...kids)=>{const n=Object.assign(document.createElement(tag),props);n.append(...kids);return n};
+function names(){
+  const n=S.sites.filter(s=>s.on).map(s=>s.name);
+  return n.length<3?n.join(' and '):n.slice(0,2).join(', ')+' and '+(n.length-2)+' more';
+}
+function draw(){
+  const n=names();
+  $('idle').hidden=S.active;$('active').hidden=!S.active;
+  $('ask').textContent=n?'Block '+n+' for':'Pick a site to block below';
+  $('start').disabled=!n;
+  $('stop').hidden=S.locked||!S.active;$('locked').hidden=!S.locked;
+  show('problem',S.problem);
+  drawThings();drawSites();redrawInputs();
+}
+function redrawInputs(){if(!S)return;$('showList').checked=S.showList;drawSites()}
+function drawThings(){
+  const focus=document.activeElement?.dataset?.k;
+  $('things').replaceChildren(...S.things.map((t,i)=>{
+    if(i===editing){
+      const a=el('input',{className:'in',value:t.text,maxLength:120}),b=el('input',{className:'in',value:t.link||'',placeholder:'Link (optional)'});
+      a.setAttribute('aria-label','Something to do');b.setAttribute('aria-label','Link, optional');
+      const cancel=el('button',{type:'button',className:'sm',textContent:'Cancel',onclick(){editing=-1;show('thingErr');drawThings()}});
+      const f=el('form',{async onsubmit(e){e.preventDefault();const l=S.things.map(x=>({...x}));l[i]={text:a.value,link:b.value};
+        editing=-1;if(!await call('things',{things:l},'thingErr')){editing=i}else drawThings()}},a,b,el('button',{className:'btn',textContent:'Save'}),cancel);
+      queueMicrotask(()=>a.focus());
+      return el('li',{},f);
+    }
+    const label=t.link?el('a',{href:t.link,target:'_blank',rel:'noopener noreferrer',textContent:t.text}):t.text;
+    const ed=el('button',{className:'sm',textContent:'Edit',onclick(){editing=i;picked=-1;drawThings()}});
+    const rm=el('button',{className:'sm',textContent:'Remove',onclick(){picked=-1;call('things',{things:S.things.filter((_,n)=>n!==i)},'thingErr')}});
+    ed.setAttribute('aria-label','Edit '+t.text);rm.setAttribute('aria-label','Remove '+t.text);ed.dataset.k='e'+i;rm.dataset.k='r'+i;
+    return el('li',{className:i===picked?'it':''},el('span',{className:'t'},label),ed,rm);
+  }));
+  $('pick').hidden=!S.things.length;
+  if(focus)document.querySelector(`[data-k="${focus}"]`)?.focus();
+}
+function drawSites(){
+  const focus=document.activeElement?.dataset?.k;
+  $('sites').replaceChildren(...S.sites.map((s,i)=>{
+    const stuck=S.active&&s.on;
+    const box=el('input',{type:'checkbox',checked:s.on,disabled:stuck,onchange(){const l=S.sites.map(x=>({...x}));l[i].on=box.checked;call('sites',{sites:l},'siteErr')}});
+    box.setAttribute('role','switch');box.dataset.k='s'+i;
+    const text=el('span',{},s.name);if(s.name!==s.domain)text.append(el('small',{textContent:s.domain}));
+    const rm=el('button',{className:'sm',textContent:'Remove',hidden:stuck,onclick(){call('sites',{sites:S.sites.filter((_,n)=>n!==i)},'siteErr')}});
+    rm.setAttribute('aria-label','Remove '+s.name);
+    return el('li',{},el('label',{className:'sw'},box,text),rm);
+  }));
+  if(focus)document.querySelector(`[data-k="${focus}"]`)?.focus();
+}
+function clock(){
+  if(!S?.active){document.title='Freedom Blocker';return}
+  const s=Math.max(0,Math.ceil((end-Date.now())/1000)),h=Math.floor(s/3600),p=n=>String(n).padStart(2,'0');
+  $('left').textContent=(h?h+':'+p(Math.floor(s/60)%60):Math.floor(s/60))+':'+p(s%60);
+  $('what').textContent=names()+' blocked until '+new Date(end).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
+  document.title=$('left').textContent+' left · Freedom Blocker';
+  if(!s)call('state');
+}
+const minutes=()=>{const own=$('own').value.trim();return own?(/^\d+$/.test(own)?+own:0):+document.querySelector('[name=m]:checked').value};
+$('own').oninput=()=>{const own=$('own').value.trim();document.querySelectorAll('[name=m]').forEach(r=>r.checked=!own&&r.value==='60')};
+$('times').onchange=e=>{if(e.target.name==='m')$('own').value=''};
+$('idle').onsubmit=e=>{e.preventDefault();call('start',{minutes:minutes(),locked:$('lock').checked},'startErr')};
+$('more').onclick=()=>call('extend',{minutes:15},'actErr');
+$('stop').onclick=()=>call('stop',{},'actErr');
+$('pick').onclick=()=>{const n=S.things.length;let i;do i=Math.floor(Math.random()*n);while(n>1&&i===picked);picked=i;editing=-1;drawThings();
+  $('things').children[i].scrollIntoView({block:'nearest'});$('pick').textContent='Pick another'};
+$('addThing').onsubmit=async e=>{e.preventDefault();if(await call('things',{things:[...S.things,{text:$('newThing').value}]},'thingErr'))$('newThing').value=''};
+$('addSite').onsubmit=async e=>{e.preventDefault();if(await call('sites',{sites:[...S.sites,{domain:$('newSite').value,on:true}]},'siteErr'))$('newSite').value=''};
+$('showList').onchange=()=>call('showlist',{on:$('showList').checked},'setErr');
+const want=new URLSearchParams(location.search).get('minutes');
+if(/^\d{1,4}$/.test(want||'')){const r=document.querySelector(`[name=m][value="${+want}"]`);if(r)r.checked=true;else{$('own').value=+want;$('own').oninput()}}
+call('state').then(()=>{if(want&&!S?.active)$('start').focus()});
+setInterval(clock,500);
+setInterval(()=>{if(!document.hidden)call('state')},5000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)call('state')});
+</script>
+</body>
+</html>

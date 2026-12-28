@@ -1,0 +1,4 @@
+/dist/
+*.syso
+# Your own starting list, with private links. Baked into builds made on this machine only.
+/defaults/things.local.json

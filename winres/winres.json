@@ -1,0 +1,24 @@
+{
+  "RT_GROUP_ICON": { "APP": { "0000": "../web/icon.png" } },
+  "RT_MANIFEST": { "#1": { "0409": {
+    "identity": { "name": "FreedomBlocker", "version": "2.0.0.0" },
+    "description": "Freedom Blocker",
+    "minimum-os": "win10",
+    "execution-level": "as invoker",
+    "dpi-awareness": "per monitor v2",
+    "use-common-controls-v6": true
+  } } },
+  "RT_VERSION": { "#1": { "0000": {
+    "fixed": { "file_version": "2.0.0.0", "product_version": "2.0.0.0" },
+    "info": { "0409": {
+      "FileDescription": "Freedom Blocker",
+      "ProductName": "Freedom Blocker",
+      "FileVersion": "2.0.0",
+      "ProductVersion": "2.0.0",
+      "OriginalFilename": "FreedomBlocker.exe",
+      "InternalName": "FreedomBlocker",
+      "CompanyName": "Freedom Blocker",
+      "LegalCopyright": ""
+    } }
+  } } }
+}
