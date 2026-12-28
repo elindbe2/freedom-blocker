@@ -18,7 +18,7 @@ var (
 	nsiSetParameters          = windows.NewLazySystemDLL("nsi.dll").NewProc("NsiSetAllParameters")
 	tcpModule                 = moduleID{Length: 24, Type: 1, GUID: windows.GUID{Data1: 0xeb004a03, Data2: 0x9b1a, Data3: 0x11d4, Data4: [8]byte{0x91, 0x23, 0x00, 0x50, 0x04, 0x77, 0x59, 0xbc}}}
 	quicRule                  = "name=Freedom Blocker: pause QUIC (first minute of a block)"
-	fenceRule                 = "name=Freedom Blocker: Firefox %d (first two minutes of a block)"
+	fenceRule                 = "name=Freedom Blocker: Firefox %d (start of a block)"
 	portOf                    = func(b []byte) uint16 { return binary.BigEndian.Uint16(b) }
 	_                platform = winPlatform{}
 )

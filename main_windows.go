@@ -20,7 +20,7 @@ Installing it will:
 
 •  add a small background service that starts with Windows
 •  edit the Windows hosts file while a block is running
-•  close connections a blocked site already has open, using temporary firewall rules for the first two minutes of a block
+•  close connections a blocked site already has open, using temporary firewall rules at the start of a block
 •  add a certificate made on this PC, so your to-do list can appear in place of a blocked site. It only works for the sites on your list, and you can turn it off
 •  remove the older Freedom Blocker script, if it's here
 

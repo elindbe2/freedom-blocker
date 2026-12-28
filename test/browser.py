@@ -40,6 +40,18 @@ LIST = "Things to do besides YouTube"
 MINUTES = 2 if which == "firefox" else 1  # Firefox takes longer to start new tabs here
 
 
+def listed(d, url, seconds):
+    """Seconds until the list shows, reloading the way a person would."""
+    def shows():
+        if d.title != LIST:
+            try:
+                d.refresh()
+            except Exception:
+                pass
+        return d.title == LIST
+    return 0 if visit(d, url) == LIST else wait(shows, seconds, .5)
+
+
 def returns(d, seconds):
     """Seconds until real YouTube is back. Our own page is left alone, since it retries by itself."""
     def real():
@@ -66,10 +78,9 @@ check("countdown shows", wait(lambda: d.find_element(By.ID, "left").is_displayed
 began = time.time()
 
 d.switch_to.new_window("tab")
-first = visit(d, "https://www.youtube.com/watch?v=jNQXAC9IVRw")
-wait(lambda: visit(d, "https://www.youtube.com/watch?v=jNQXAC9IVRw") == LIST, 20, .5)
+took = listed(d, "https://www.youtube.com/watch?v=jNQXAC9IVRw", 60)
 title = d.title
-check("the list shows in place of YouTube, with no warning", title == LIST, f"{title}, {time.time() - began:.1f}s after starting; at first: {first}")
+check("the list shows in place of YouTube, with no warning", title == LIST, f"{title}, {took}s, {time.time() - began:.1f}s after starting")
 picture(which + "-blocked", d.get_screenshot_as_png())
 if title == LIST:
     d.find_element(By.ID, "pick").click()
@@ -116,10 +127,15 @@ check("YouTube comes back by itself when the time is up", back is not None, f"{b
 d.quit()
 
 # The browser's own encrypted DNS must not be a way round it.
-check("second block starts", api("start", {"minutes": 30}).get("active") is True)
 d = browser(secure_dns=True)
-t = visit(d, "https://www.youtube.com/")
-check("still blocked with Secure DNS switched on", t == LIST, t)
+check("YouTube open with Secure DNS on", "YouTube" in visit(d, "https://www.youtube.com/"), d.title)
+check("second block starts", api("start", {"minutes": 30}).get("active") is True)
+took = listed(d, "https://www.youtube.com/", 60)
+check("blocked with Secure DNS on, in a browser that was already open", took is not None, f"{took}s; {d.title}")
+fresh = browser(secure_dns=True)
+t = visit(fresh, "https://www.youtube.com/")
+check("and in one opened during the block", t == LIST, t)
+fresh.quit()
 api("stop", {})
 back = returns(d, 100)
 check("stopping early brings it back", back is not None, f"{back}s; {d.title}")

@@ -29,7 +29,8 @@ If you had the earlier PowerShell version, installing this one removes it.
   already playing comes from different servers, so it can play to the end, but the next one won't load.
 - Starting a block can interrupt other Google services for a moment, because they share servers with YouTube.
   Apps that use UDP port 443, such as some VPNs, can lose up to 45 seconds.
-- After a block, Firefox can take a minute or two to notice. The page retries by itself.
+- Firefox is slower to notice than Chrome and Edge. If YouTube was open in it, pages can hang for up to half a
+  minute when a block starts. Reload to get the list.
 - It blocks the site's main address plus `www.`, `m.` and the other addresses known for the big sites. The
   Windows hosts file has no wildcards, so for a site with unusual subdomains, add those too.
 - A VPN or proxy that looks up addresses itself can get round it.
@@ -40,10 +41,10 @@ If you had the earlier PowerShell version, installing this one removes it.
 
 - A Windows service, `FreedomBlocker`, that starts with Windows.
 - A marked section in the hosts file while a block is running. Everything else in the file is left alone.
-- An extra address, 192.0.2.66, on the PC's internal loopback connection while a block is running. It's
-  reserved for documentation, so no website uses it. That's where your list is served from.
-- Two temporary Windows Firewall rules that close connections left open to a blocked site. They're gone
-  about two minutes after a block starts.
+- An extra address, 192.0.2.66, on the PC's internal loopback connection while a block is running and for 16
+  minutes after. It's reserved for documentation, so no website uses it. Your list is served from there.
+- Temporary Windows Firewall rules at the start of a block, so browsers can't carry on over a connection or
+  address they already had. One lasts 45 seconds. The other only affects Firefox and lasts 16 minutes.
 - A certificate in Windows' trusted list, so that browsers accept your list at `https://www.youtube.com`.
   It's made on your PC, it's limited to the sites on your list, and the key that signed it is thrown away at
   once, so it can't be used to vouch for anything else. Turn off **Show my list in place of blocked sites** to

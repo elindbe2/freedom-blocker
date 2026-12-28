@@ -17,9 +17,10 @@ import (
 type conn struct{ local, peer netip.AddrPort }
 
 const (
-	cutFor   = 4 * time.Second   // by then Chrome and Edge have noticed the new hosts file
-	quicFor  = 45 * time.Second  // longer than an idle QUIC connection lives
-	fenceFor = 130 * time.Second // longer than Firefox remembers a site's address
+	cutFor  = 4 * time.Second  // by then Chrome and Edge have noticed the new hosts file
+	quicFor = 45 * time.Second // longer than an idle QUIC connection lives
+	// Firefox can use an address for ten minutes after it expires, and YouTube's are good for five.
+	fenceFor = 16 * time.Minute
 )
 
 // addressesOf looks up where the names point now. It has to run before the hosts file changes.

@@ -45,6 +45,7 @@ func commonHeaders(w http.ResponseWriter) {
 func (e *Engine) blockPage(w http.ResponseWriter, r *http.Request) {
 	commonHeaders(w)
 	w.Header().Set("Connection", "close")
+	w.Header().Set("X-Freedom-Blocker", "1") // how the page tells itself apart from the real site
 	// Background requests from pages left open get a plain failure; only page loads get the list.
 	if r.Method != http.MethodGet || !strings.Contains(r.Header.Get("Accept"), "text/html") {
 		http.Error(w, "Blocked by Freedom Blocker", http.StatusServiceUnavailable)
@@ -65,9 +66,6 @@ func (e *Engine) blockPage(w http.ResponseWriter, r *http.Request) {
 	e.mu.Unlock()
 	if !known {
 		site.Name = "this site"
-	}
-	if left == 0 {
-		w.Header().Set("Refresh", "4") // the block is over and the browser hasn't noticed; try again
 	}
 	render(w, "block.html", map[string]any{"Site": site.Name, "LeftMs": left.Milliseconds(), "Locked": locked,
 		"Things": things, "Dashboard": fmt.Sprintf("http://localhost:%d/", port)})
