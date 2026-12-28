@@ -38,6 +38,7 @@ const $=i=>document.getElementById(i),w=$('when'),site=w.dataset.site,end=Date.n
 if(self!==top){document.documentElement.classList.add('framed');$('h').textContent=site+' is blocked'}
 const clock=new Date(end).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
 function tick(){
+  if(w.dataset.left==='0'){w.textContent='The time is up. Your browser is catching up, so this can take a minute. Trying '+site+' again every few seconds.';return}
   const m=Math.ceil((end-Date.now())/60000);
   if(m<=0){w.textContent='Time’s up. ';const a=document.createElement('a');a.href=location.href;a.textContent='Open '+site+' again';w.append(a);clearInterval(t);return}
   w.textContent=site[0].toUpperCase()+site.slice(1)+' is blocked until '+clock+', '+(m>=60?Math.floor(m/60)+' hr'+(m%60?' '+m%60+' min':''):m+' min')+' from now.';

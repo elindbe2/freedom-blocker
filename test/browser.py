@@ -37,6 +37,19 @@ def visit(d, url):
 
 
 LIST = "Things to do besides YouTube"
+MINUTES = 2 if which == "firefox" else 1  # Firefox takes longer to start new tabs here
+
+
+def returns(d, seconds):
+    """Seconds until real YouTube is back. Our own page is left alone, since it retries by itself."""
+    def real():
+        if d.title == LIST or visit(d, "https://www.youtube.com/") == LIST:
+            return False
+        return "YouTube" in d.title and d.execute_script("return !!document.querySelector('ytd-app')")
+    visit(d, "https://www.youtube.com/")
+    return wait(real, seconds, 1)
+
+
 code, out = run(EXE, "install", "--yes", timeout=90)
 check("installs", code == 0, out)
 d = browser()
@@ -44,16 +57,19 @@ check("YouTube works before", "YouTube" in visit(d, "https://www.youtube.com/"),
 old_tab = d.current_window_handle
 
 d.switch_to.new_window("tab")
-visit(d, URL + "/?minutes=1")
-check("dashboard opens with the length picked", wait(lambda: d.find_element(By.ID, "own").get_attribute("value") == "1") is not None)
+visit(d, URL + f"/?minutes={MINUTES}")
+check("dashboard opens with the length picked", wait(lambda: d.find_element(By.ID, "own").get_attribute("value") == str(MINUTES)
+                                                           and d.find_element(By.ID, "start").is_displayed()) is not None)
 picture(which + "-dashboard", d.get_screenshot_as_png())
 d.find_element(By.ID, "start").click()
 check("countdown shows", wait(lambda: d.find_element(By.ID, "left").is_displayed()) is not None, d.find_element(By.ID, "left").text)
 began = time.time()
 
 d.switch_to.new_window("tab")
-title = visit(d, "https://www.youtube.com/watch?v=jNQXAC9IVRw")
-check("the list shows in place of YouTube, with no warning", title == LIST, title)
+first = visit(d, "https://www.youtube.com/watch?v=jNQXAC9IVRw")
+wait(lambda: visit(d, "https://www.youtube.com/watch?v=jNQXAC9IVRw") == LIST, 20, .5)
+title = d.title
+check("the list shows in place of YouTube, with no warning", title == LIST, f"{title}, {time.time() - began:.1f}s after starting; at first: {first}")
 picture(which + "-blocked", d.get_screenshot_as_png())
 if title == LIST:
     d.find_element(By.ID, "pick").click()
@@ -75,7 +91,7 @@ for _ in range(6):
     except Exception as e:
         seen.append(type(e).__name__)
     time.sleep(1)
-info("requests from the tab that was already open", seen)
+check("a tab that was already open is cut off", 200 not in seen, seen)
 t = visit(d, "https://www.youtube.com/feed/trending")
 check("reloading that tab shows the list", t == LIST, t)
 
@@ -94,10 +110,9 @@ info("embedded video", embed)
 check("embedded video is replaced by a short note, and nothing asks for permission", "YouTube is blocked" in embed, embed)
 picture(which + "-embed-desktop")
 
-left = max(0, 61 - (time.time() - began))
-time.sleep(left)
-after = wait(lambda: LIST not in visit(d, "https://www.youtube.com/") and "YouTube" in d.title, 30, 1)
-check("YouTube comes back by itself when the time is up", after is not None, f"{after}s after; {d.title}")
+time.sleep(max(0, MINUTES * 60 + 1 - (time.time() - began)))
+back = returns(d, 100)
+check("YouTube comes back by itself when the time is up", back is not None, f"{back}s after; {d.title}")
 d.quit()
 
 # The browser's own encrypted DNS must not be a way round it.
@@ -106,15 +121,20 @@ d = browser(secure_dns=True)
 t = visit(d, "https://www.youtube.com/")
 check("still blocked with Secure DNS switched on", t == LIST, t)
 api("stop", {})
-back = wait(lambda: LIST not in visit(d, "https://www.youtube.com/") and "YouTube" in d.title, 20, 1)
-check("stopping early brings it straight back", back is not None, f"{back}s; {d.title}")
+back = returns(d, 100)
+check("stopping early brings it back", back is not None, f"{back}s; {d.title}")
 
 # With the list switched off there is no certificate and sites simply fail to load.
 api("showlist", {"on": False})
 api("start", {"minutes": 30})
-t = visit(d, "https://www.youtube.com/")
-check("blocked with the list switched off", LIST not in t and "YouTube" not in t, t)
+gone = wait(lambda: visit(d, "https://www.youtube.com/").startswith("ERROR"), 20, .5)
+check("blocked with the list switched off", gone is not None, f"{gone}s; {visit(d, 'https://www.youtube.com/')}")
 certs = ps("(Get-ChildItem Cert:/LocalMachine/Root | Where-Object Subject -like '*Freedom Blocker*').Count")
 check("and its certificate is gone", certs in ("", "0"), certs)
 d.quit()
+print(ps(r"Get-Content C:\ProgramData\FreedomBlocker\log.txt"))
+rules = lambda: run("netsh", "advfirewall", "firewall", "show", "rule", "name=all", "dir=out")[1].count("Freedom Blocker")
+info("firewall rules during a block", rules())
+api("stop", {})
+check("no firewall rules left after it", rules() == 0, rules())
 finish()

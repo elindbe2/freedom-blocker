@@ -25,8 +25,9 @@ If you had the earlier PowerShell version, installing this one removes it.
 
 ## Good to know
 
-- Tabs that were already open stop working when they next load something, so a video that has already
-  loaded may play on. Reload the tab to get the list.
+- If a blocked site is already open, its connections are closed when the block starts. A video that's
+  already playing comes from different servers, so it can play to the end, but the next one won't load.
+- After a block, Firefox can take a minute or two to notice. The page retries by itself.
 - It blocks the site's main address plus `www.`, `m.` and the other addresses known for the big sites. The
   Windows hosts file has no wildcards, so for a site with unusual subdomains, add those too.
 - A VPN or proxy that looks up addresses itself can get round it.
@@ -37,6 +38,10 @@ If you had the earlier PowerShell version, installing this one removes it.
 
 - A Windows service, `FreedomBlocker`, that starts with Windows.
 - A marked section in the hosts file while a block is running. Everything else in the file is left alone.
+- An extra address, 192.0.2.66, on the PC's internal loopback connection while a block is running. It's
+  reserved for documentation, so no website uses it. That's where your list is served from.
+- Two temporary Windows Firewall rules that close connections left open to a blocked site. They're gone
+  about two minutes after a block starts.
 - A certificate in Windows' trusted list, so that browsers accept your list at `https://www.youtube.com`.
   It's made on your PC, it's limited to the sites on your list, and the key that signed it is thrown away at
   once, so it can't be used to vouch for anything else. Turn off **Show my list in place of blocked sites** to

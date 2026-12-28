@@ -66,6 +66,9 @@ func (e *Engine) blockPage(w http.ResponseWriter, r *http.Request) {
 	if !known {
 		site.Name = "this site"
 	}
+	if left == 0 {
+		w.Header().Set("Refresh", "4") // the block is over and the browser hasn't noticed; try again
+	}
 	render(w, "block.html", map[string]any{"Site": site.Name, "LeftMs": left.Milliseconds(), "Locked": locked,
 		"Things": things, "Dashboard": fmt.Sprintf("http://localhost:%d/", port)})
 }
@@ -191,6 +194,12 @@ func (e *Engine) run(stop <-chan struct{}) error {
 			defer e.mu.Unlock()
 			e.settle()
 			e.closeSink()
+			if e.quicUntil != 0 {
+				e.os.pauseQUIC(false)
+			}
+			if e.fenceUntil != 0 {
+				e.os.fence(nil)
+			}
 			return e.save() // a running block stays in the hosts file while we're away
 		}
 	}

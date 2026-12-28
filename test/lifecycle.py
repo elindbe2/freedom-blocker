@@ -107,6 +107,9 @@ def clean(label):
     check(label + ": settings, shortcuts and registry gone",
           not os.path.exists(DATA) and not any(map(os.path.exists, SHORTCUTS)) and not key(r"SOFTWARE\FreedomBlocker")
           and not key(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\FreedomBlocker"))
+    check(label + ": no firewall rules or address left", "Freedom Blocker" not in
+          run("netsh", "advfirewall", "firewall", "show", "rule", "name=all", "dir=out")[1]
+          and SINK not in run("ipconfig", "/all")[1] + run("netsh", "interface", "ipv4", "show", "addresses")[1])
     check(label + ": YouTube resolves normally", not blocked() and "2" in str(resolves("www.youtube.com")), resolves("www.youtube.com")[:2])
 
 

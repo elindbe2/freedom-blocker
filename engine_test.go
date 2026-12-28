@@ -9,9 +9,13 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -21,6 +25,25 @@ type fakeOS struct {
 	ca      []byte
 	flushes int
 	sink    bool
+	mu      sync.Mutex
+	conns   []conn
+	quic    bool // paused
+	fenced  []netip.Addr
+}
+
+func (f *fakeOS) fence(a []netip.Addr) error { f.fenced = a; return nil }
+
+func (f *fakeOS) pauseQUIC(on bool) error { f.quic = on; return nil }
+func (f *fakeOS) connections() []conn {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.conns)
+}
+func (f *fakeOS) closeConn(c conn) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.conns = slices.DeleteFunc(f.conns, func(x conn) bool { return x == c })
+	return nil
 }
 
 func (f *fakeOS) uptime() time.Duration { return f.up }
@@ -58,6 +81,12 @@ func (r *rig) load(dir string) {
 	}
 	e.now = func() time.Time { return r.clock }
 	e.sinkHTTP, e.sinkHTTPS = "127.0.0.1:0", "127.0.0.1:0"
+	e.lookup = func([]string) map[netip.Addr]bool {
+		return map[netip.Addr]bool{netip.MustParseAddr("142.250.9.9"): true}
+	}
+	e.serves = func(ip netip.Addr, sites []string) bool {
+		return ip.String() == "142.250.1.1" && sites[0] == "youtube.com"
+	}
 	r.Engine = e
 	r.Cleanup(func() { e.mu.Lock(); e.closeSink(); e.mu.Unlock() })
 }
@@ -100,7 +129,11 @@ func TestBlockRunsAndRestoresHostsExactly(t *testing.T) {
 	if r.hosts() != original {
 		t.Fatalf("hosts not restored:\n%q", r.hosts())
 	}
-	if r.st.Block != nil || r.sink != nil || r.os.sink || r.os.flushes != 2 {
+	if r.sink == nil {
+		t.Fatal("the page should stay up for browsers that haven't noticed yet")
+	}
+	r.pass(fenceFor + time.Second)
+	if r.st.Block != nil || r.sink != nil || r.os.sink || r.os.quic || r.os.flushes != 2 {
 		t.Fatalf("not cleaned up: %+v flushes=%d", r.st.Block, r.os.flushes)
 	}
 }
@@ -367,4 +400,60 @@ func TestDefaultThings(t *testing.T) {
 		t.Fatal("too few")
 	}
 	r.must(r.setThings(r.st.Things)) // every built-in entry must pass our own checks
+}
+
+func TestOpenConnectionsAreCut(t *testing.T) {
+	r := newRig(t)
+	mk := func(peer string) conn {
+		return conn{netip.MustParseAddrPort("192.168.1.5:50000"), netip.MustParseAddrPort(peer)}
+	}
+	own6, shared, other, printer, ssh := mk("[2607:f8b0::5]:443"), mk("142.250.1.1:443"), mk("151.101.1.1:443"), mk("192.168.1.9:443"), mk("142.250.1.1:22")
+	r.os.conns = []conn{own6, shared, other, printer, ssh}
+	r.must(r.start(30, false))
+	var live atomic.Bool
+	live.Store(true)
+	done := make(chan struct{})
+	go func() {
+		r.cutOpen([]string{"youtube.com"}, map[netip.Addr]bool{own6.peer.Addr(): true}, live.Load)
+		close(done)
+	}()
+	time.Sleep(200 * time.Millisecond)
+	if got := r.os.connections(); !slices.Equal(got, []conn{other, printer, ssh}) {
+		t.Fatalf("left open: %v", got)
+	}
+	// Later rounds only touch the site's own addresses, so Google Docs can reconnect and stay.
+	r.os.mu.Lock()
+	r.os.conns = []conn{own6, shared}
+	r.os.mu.Unlock()
+	time.Sleep(1200 * time.Millisecond)
+	if got := r.os.connections(); !slices.Equal(got, []conn{shared}) {
+		t.Fatalf("second round left: %v", got)
+	}
+	live.Store(false)
+	<-done
+}
+
+func TestFirewallRulesAreTemporary(t *testing.T) {
+	r := newRig(t)
+	r.must(r.start(30, false))
+	r.tick()
+	if !r.os.quic || len(r.os.fenced) != 1 {
+		t.Fatal("QUIC should be paused and Firefox fenced at the start")
+	}
+	r.pass(quicFor + time.Second)
+	if r.os.quic || len(r.os.fenced) != 1 {
+		t.Fatal("QUIC should come back first")
+	}
+	r.pass(fenceFor)
+	if len(r.os.fenced) != 0 || !strings.Contains(r.hosts(), "youtube") {
+		t.Fatal("the fence should lift while the block goes on")
+	}
+	r.must(r.stop())
+	r.must(r.start(30, false))
+	r.tick()
+	r.must(r.stop())
+	r.tick()
+	if r.os.quic || len(r.os.fenced) != 0 {
+		t.Fatal("stopping should lift both at once")
+	}
 }

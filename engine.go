@@ -6,11 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"maps"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -40,6 +43,11 @@ type platform interface {
 	trust(caDER []byte) error // trust only this certificate of ours; nil trusts none
 	trusted(caDER []byte) bool
 	sinkAddress(add bool) error // give this PC sinkIP, or take it away
+	connections() []conn        // open TCP connections
+	closeConn(conn) error
+	pauseQUIC(on bool) error // stop browsers using QUIC, whose connections can't be seen or closed
+	// fence keeps Firefox, which remembers addresses, away from these ones. None lifts it.
+	fence(addrs []netip.Addr) error
 }
 
 type Thing struct {
@@ -76,8 +84,15 @@ type Engine struct {
 	sink                []*http.Server
 	sinkRetry           time.Duration
 	saved               time.Duration
-	dirty               bool   // a block ended and that hasn't been written down yet
-	problem             string // shown on the dashboard
+	dirty               bool          // a block ended and that hasn't been written down yet
+	problem             string        // shown on the dashboard
+	cutting             []string      // sites whose open connections this block has dealt with
+	quicUntil           time.Duration // when to lift each of these; 0 means it isn't on
+	fenceUntil          time.Duration
+	lingerUntil         time.Duration
+	fenced              []netip.Addr
+	serves              func(netip.Addr, []string) bool
+	lookup              func([]string) map[netip.Addr]bool
 	onChange            func() // called, unlocked, after each tick and request
 }
 
@@ -98,7 +113,7 @@ func newState(port int) State {
 }
 
 func newEngine(dir, hostsPath string, p platform) (*Engine, error) {
-	e := &Engine{dir: dir, hostsPath: hostsPath, os: p, now: time.Now,
+	e := &Engine{dir: dir, hostsPath: hostsPath, os: p, now: time.Now, serves: serves, lookup: addressesOf,
 		sinkHTTP: sinkIP + ":80", sinkHTTPS: sinkIP + ":443"}
 	data, err := os.ReadFile(filepath.Join(dir, "state.json"))
 	if err == nil {
@@ -111,7 +126,8 @@ func newEngine(dir, hostsPath string, p platform) (*Engine, error) {
 		e.st = newState(defaultPort)
 		return e, e.save()
 	}
-	e.saved = -time.Hour // so the first tick after a restart writes down the time that's left
+	e.quicUntil, e.fenceUntil = 1, 1 // lift anything left over if we were killed part way through
+	e.saved = -time.Hour             // so the first tick after a restart writes down the time that's left
 	return e, nil
 }
 
@@ -177,7 +193,29 @@ func (e *Engine) enforce() {
 			e.problem = ""
 		}
 	}
-	var names []string
+	var names, fresh []string
+	var own map[netip.Addr]bool
+	if active {
+		if fresh = e.newlyBlocked(); len(fresh) > 0 {
+			var all []string
+			for _, d := range fresh {
+				all = append(all, hostsFor(d)...)
+			}
+			own = e.lookup(all)
+			e.cutting = append(e.cutting, fresh...)
+			if err := e.os.pauseQUIC(true); err != nil {
+				log.Printf("pausing QUIC: %v", err)
+			}
+			e.quicUntil = e.os.uptime() + quicFor
+			e.fenced = slices.AppendSeq(e.fenced, maps.Keys(own))
+			if err := e.os.fence(e.fenced); err != nil {
+				log.Printf("fencing Firefox: %v", err)
+			}
+			e.fenceUntil = e.os.uptime() + fenceFor
+		}
+	} else {
+		e.cutting = nil
+	}
 	ip := deadIP
 	if active {
 		names = blockedHosts(e.st.Sites, true)
@@ -192,7 +230,31 @@ func (e *Engine) enforce() {
 	} else if changed {
 		e.os.flushDNS()
 	}
-	if !active || !e.st.ShowList {
+	if len(fresh) > 0 {
+		b := e.st.Block
+		go e.cutOpen(fresh, own, func() bool {
+			e.mu.Lock()
+			defer e.mu.Unlock()
+			return e.st.Block == b
+		})
+	}
+	if e.quicUntil != 0 && (!active || e.os.uptime() >= e.quicUntil) {
+		e.os.pauseQUIC(false)
+		e.quicUntil = 0
+	}
+	if e.fenceUntil != 0 && (!active || e.os.uptime() >= e.fenceUntil) {
+		e.os.fence(nil)
+		e.fenceUntil, e.fenced = 0, nil
+	}
+	// After a block the page stays up for a while: Firefox still comes to it, and it sends people on.
+	switch {
+	case active && e.st.ShowList:
+		e.lingerUntil = 0
+	case !e.st.ShowList:
+		e.closeSink()
+	case e.sink != nil && e.lingerUntil == 0:
+		e.lingerUntil = e.os.uptime() + fenceFor
+	case e.sink != nil && e.os.uptime() >= e.lingerUntil:
 		e.closeSink()
 	}
 	if !active && err == nil {
@@ -258,7 +320,7 @@ func (e *Engine) closeSink() {
 		s.Close()
 	}
 	e.sink = nil
-	e.sinkRetry = 0
+	e.sinkRetry, e.lingerUntil = 0, 0
 }
 
 type discard struct{}

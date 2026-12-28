@@ -314,6 +314,9 @@ func uninstall(force bool) error {
 		problems = append(problems, fmt.Errorf("cleaning the hosts file: %w", err))
 	}
 	winPlatform{}.flushDNS()
+	winPlatform{}.pauseQUIC(false)
+	winPlatform{}.fence(nil)
+	winPlatform{}.sinkAddress(false)
 	if err := (winPlatform{}).trust(nil); err != nil {
 		problems = append(problems, err)
 	}
