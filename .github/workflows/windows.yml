@@ -1,0 +1,41 @@
+name: Windows
+on:
+  push:
+    branches: ["claude/clever-hypatia-4t598b"]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Probe
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          function Show($k, $v) { Write-Output "::notice title=$k::$(($v | Out-String).Trim() -replace "`r?`n", ' | ')" }
+          Show 'os' ((Get-CimInstance Win32_OperatingSystem).Caption + ' ' + (Get-CimInstance Win32_OperatingSystem).Version)
+          Show 'chrome' (Get-Item 'C:\Program Files\Google\Chrome\Application\chrome.exe').VersionInfo.ProductVersion
+          Show 'edge' (Get-Item 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe').VersionInfo.ProductVersion
+          Show 'firefox' (Get-Item 'C:\Program Files\Mozilla Firefox\firefox.exe').VersionInfo.ProductVersion
+          Show 'drivers' "$env:CHROMEWEBDRIVER $env:EDGEWEBDRIVER $env:GECKOWEBDRIVER"
+          Show 'defender' (Get-MpComputerStatus | Select-Object AMRunningMode, AntivirusEnabled, RealTimeProtectionEnabled, AntivirusSignatureLastUpdated | Format-List)
+          Show 'ports' (Get-NetTCPConnection -State Listen | Where-Object LocalPort -in 80,443 | Select-Object LocalAddress, LocalPort, OwningProcess)
+          Show 'session' ([System.Diagnostics.Process]::GetCurrentProcess().SessionId)
+          Show 'youtube before' (Resolve-DnsName www.youtube.com -Type A_AAAA -ErrorAction SilentlyContinue | Select-Object Type, IPAddress -First 6)
+          Show 'youtube http' (curl.exe -sS -o NUL -w '%{http_code}' https://www.youtube.com/ 2>&1)
+          Add-Content C:\Windows\System32\drivers\etc\hosts "`r`n127.66.0.1 www.youtube.com"
+          ipconfig /flushdns | Out-Null
+          Show 'A with hosts' (Resolve-DnsName www.youtube.com -Type A | Select-Object Type, IPAddress)
+          Show 'AAAA with hosts' (Resolve-DnsName www.youtube.com -Type AAAA -ErrorAction SilentlyContinue | Select-Object Type, IPAddress, NameHost)
+          Show 'getaddrinfo' ([Net.Dns]::GetHostAddresses('www.youtube.com') | ForEach-Object { "$_" })
+          Show 'getaddrinfo v6' (& { try { [Net.Dns]::GetHostAddresses('www.youtube.com', 'InterNetworkV6') | ForEach-Object { "$_" } } catch { $_.Exception.Message } })
+          $l = [Net.Sockets.TcpListener]::new([Net.IPAddress]'127.66.0.1', 443); $l.Start()
+          Show 'bind 127.66.0.1:443' $l.LocalEndpoint
+          $l.Stop()
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = [Drawing.Bitmap]::new($b.Width, $b.Height); [Drawing.Graphics]::FromImage($bmp).CopyFromScreen(0, 0, 0, 0, $bmp.Size); $bmp.Save("$pwd\screen.png")
+          Show 'screen' "$b $((Get-Item screen.png).Length) bytes"
+      - uses: actions/upload-artifact@v4
+        with: { name: probe, path: screen.png }
