@@ -163,8 +163,9 @@ certs = ps("(Get-ChildItem Cert:/LocalMachine/Root | Where-Object Subject -like 
 check("and its certificate is gone", certs in ("", "0"), certs)
 d.quit()
 print(ps(r"Get-Content C:\ProgramData\FreedomBlocker\log.txt"))
-rules = lambda: run("netsh", "advfirewall", "firewall", "show", "rule", "name=all", "dir=out")[1].count("Freedom Blocker")
+rules = lambda: [l.split(":", 1)[1].strip() for l in run("netsh", "advfirewall", "firewall", "show", "rule", "name=all", "dir=out")[1].splitlines()
+                 if "Freedom Blocker" in l]
 info("firewall rules during a block", rules())
 api("stop", {})
-check("no firewall rules left after it", rules() == 0, rules())
+check("no firewall rules left after it", not rules(), rules())
 finish()
