@@ -2,9 +2,13 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
+	"net"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"syscall"
 	"time"
 	"unsafe"
@@ -84,4 +88,32 @@ func (p winPlatform) trust(ca []byte) error {
 		}
 	}
 	return eachOfOurs(func(der []byte) bool { return !bytes.Equal(der, ca) })
+}
+
+// sinkAddress adds or removes sinkIP on the loopback interface. "active" means it's never saved, so a
+// restart clears it, and skipassource keeps programs from picking it for their own connections.
+func (winPlatform) sinkAddress(add bool) error {
+	if !add {
+		return hidden("netsh", "interface", "ipv4", "delete", "address", "name=1", "address="+sinkIP, "store=active").Run()
+	}
+	has := func() bool {
+		addrs, _ := net.InterfaceAddrs()
+		return slices.ContainsFunc(addrs, func(a net.Addr) bool { return strings.HasPrefix(a.String(), sinkIP+"/") })
+	}
+	if has() {
+		return nil
+	}
+	out, err := hidden("netsh", "interface", "ipv4", "add", "address", "name=1", "address="+sinkIP,
+		"mask=255.255.255.255", "store=active", "skipassource=true").CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("adding the address: %s", strings.TrimSpace(string(out)))
+	}
+	for i := 0; i < 40; i++ {
+		if l, err := net.Listen("tcp", sinkIP+":0"); err == nil {
+			l.Close()
+			return nil
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	return errors.New("the address never became ready")
 }

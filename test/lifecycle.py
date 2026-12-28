@@ -27,7 +27,7 @@ def certs():
 
 
 SHORTCUTS = [r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Freedom Blocker.url", r"C:\Users\Public\Desktop\Freedom Blocker.url"]
-blocked = lambda: resolves("www.youtube.com") == ["127.66.0.1"]
+blocked = lambda: resolves("www.youtube.com") == [SINK]
 
 # Leftovers of the old PowerShell version.
 before = hosts()
@@ -70,7 +70,7 @@ check("YouTube is on to start with", [x["name"] for x in s["sites"] if x["on"]] 
 s = api("start", {"minutes": 60, "locked": True})
 check("locked block starts", s.get("locked") is True, s.get("error", ""))
 check("blocked at once, IPv4 and IPv6", wait(blocked, 5) is not None, resolves("www.youtube.com"))
-check("Google sign-in is left alone", "127.66.0.1" not in str(resolves("accounts.youtube.com")))
+check("Google sign-in is left alone", SINK not in str(resolves("accounts.youtube.com")))
 check("stop button refused", "locked" in api("stop", {}).get("error", ""))
 time.sleep(1)
 code, out = run("sc", "stop", "FreedomBlocker")

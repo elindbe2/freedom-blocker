@@ -21,8 +21,11 @@ const (
 	version     = "2.0.0"
 	defaultPort = 7373
 	maxMinutes  = 24 * 60
-	// Blocked names point here, a loopback address nothing else uses, so our page can answer.
-	sinkIP = "127.66.0.1"
+	// Blocked names point here so our page can answer. The address is from the range reserved for
+	// documentation (RFC 5737), so nothing on the internet has it, and it's added to this PC only
+	// while a block runs. A 127.x address would make browsers ask "allow access to other apps on
+	// this device?" on every site with an embedded video.
+	sinkIP = "192.0.2.66"
 	// Used when the page can't be shown: connections to it simply fail.
 	deadIP = "0.0.0.0"
 )
@@ -36,6 +39,7 @@ type platform interface {
 	flushDNS()
 	trust(caDER []byte) error // trust only this certificate of ours; nil trusts none
 	trusted(caDER []byte) bool
+	sinkAddress(add bool) error // give this PC sinkIP, or take it away
 }
 
 type Thing struct {
@@ -214,8 +218,12 @@ func (e *Engine) openSink() error {
 	if err := e.prepareCert(); err != nil {
 		return err
 	}
+	if err := e.os.sinkAddress(true); err != nil {
+		return err
+	}
 	secure, err := net.Listen("tcp", e.sinkHTTPS)
 	if err != nil {
+		e.os.sinkAddress(false)
 		return err
 	}
 	serve := func(l net.Listener) {
@@ -243,6 +251,9 @@ func (e *Engine) openSink() error {
 }
 
 func (e *Engine) closeSink() {
+	if e.sink != nil {
+		e.os.sinkAddress(false)
+	}
 	for _, s := range e.sink {
 		s.Close()
 	}

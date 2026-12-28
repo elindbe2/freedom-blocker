@@ -91,7 +91,7 @@ except Exception as e:
     embed = str(e)[:120]
 d.switch_to.default_content()
 info("embedded video", embed)
-check("embedded video is blocked", "Video" not in embed and "Watch" not in embed)
+check("embedded video is replaced by a short note, and nothing asks for permission", "YouTube is blocked" in embed, embed)
 picture(which + "-embed-desktop")
 
 left = max(0, 61 - (time.time() - began))

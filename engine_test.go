@@ -20,11 +20,16 @@ type fakeOS struct {
 	up      time.Duration
 	ca      []byte
 	flushes int
+	sink    bool
 }
 
 func (f *fakeOS) uptime() time.Duration { return f.up }
 func (f *fakeOS) flushDNS()             { f.flushes++ }
 func (f *fakeOS) trust(ca []byte) error { f.ca = ca; return nil }
+func (f *fakeOS) sinkAddress(on bool) error {
+	f.sink = on
+	return nil
+}
 func (f *fakeOS) trusted(ca []byte) bool {
 	return f.ca != nil && bytes.Equal(ca, f.ca)
 }
@@ -95,7 +100,7 @@ func TestBlockRunsAndRestoresHostsExactly(t *testing.T) {
 	if r.hosts() != original {
 		t.Fatalf("hosts not restored:\n%q", r.hosts())
 	}
-	if r.st.Block != nil || r.sink != nil || r.os.flushes != 2 {
+	if r.st.Block != nil || r.sink != nil || r.os.sink || r.os.flushes != 2 {
 		t.Fatalf("not cleaned up: %+v flushes=%d", r.st.Block, r.os.flushes)
 	}
 }

@@ -18,6 +18,7 @@ func (d devPlatform) uptime() time.Duration { return time.Since(d.began) }
 func (devPlatform) flushDNS()               {}
 func (devPlatform) trust([]byte) error      { return nil }
 func (devPlatform) trusted([]byte) bool     { return true }
+func (devPlatform) sinkAddress(bool) error  { return nil }
 
 func main() {
 	dir := filepath.Join(os.TempDir(), "freedom-blocker-dev")

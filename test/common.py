@@ -6,6 +6,7 @@ HOSTS = r"C:\Windows\System32\drivers\etc\hosts"
 DATA = r"C:\ProgramData\FreedomBlocker"
 PROGRAM = r"C:\Program Files\FreedomBlocker\FreedomBlocker.exe"
 URL = "http://localhost:7373"
+SINK = "192.0.2.66"
 failures = []
 
 
