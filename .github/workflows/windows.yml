@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [unit, lifecycle, chrome, edge, firefox, defender]
+        part: [unit, lifecycle, chrome, edge, firefox, defender, probe]
     name: ${{ matrix.part }}
     runs-on: windows-latest
     timeout-minutes: 12
@@ -29,6 +29,9 @@ jobs:
       - name: Python packages
         if: matrix.part != 'unit' && matrix.part != 'defender'
         run: pip install --disable-pip-version-check -q selenium pillow
+      - name: Probe
+        if: matrix.part == 'probe'
+        run: python test/probe.py
       - name: Install, attack, uninstall
         if: matrix.part == 'lifecycle'
         run: python test/lifecycle.py
