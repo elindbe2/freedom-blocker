@@ -15,7 +15,7 @@ jobs:
         part: [unit, lifecycle, chrome, edge, firefox plain, firefox secure, defender]
     name: ${{ matrix.part }}
     runs-on: windows-latest
-    timeout-minutes: 12
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5

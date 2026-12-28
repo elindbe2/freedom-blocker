@@ -30,7 +30,8 @@ If you had the earlier PowerShell version, installing this one removes it.
 - Starting a block can interrupt other Google services for a moment, because they share servers with YouTube.
   Apps that use UDP port 443, such as some VPNs, can lose up to 45 seconds.
 - Firefox blocks straight away too, but it's slower to notice than Chrome and Edge. If YouTube was open in it,
-  expect error pages for two or three minutes before your list shows, and a similar wait after a block.
+  expect error pages for up to about five minutes before your list shows, and a similar wait after a block.
+  Closing and reopening Firefox skips the wait.
 - If Firefox is open while you install this or add a site, close it and open it again. The page reminds you.
 - It blocks the site's main address plus `www.`, `m.` and the other addresses known for the big sites. The
   Windows hosts file has no wildcards, so for a site with unusual subdomains, add those too.

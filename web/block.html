@@ -43,7 +43,7 @@ async function reachable(){
 }
 if(w.dataset.left==='0')(async()=>{while(!await reachable())await new Promise(r=>setTimeout(r,2000));location.reload()})();
 function tick(){
-  if(w.dataset.left==='0'){w.textContent='The time is up. Your browser is catching up, so this can take a moment. Trying '+site+' again.';clearInterval(t);return}
+  if(w.dataset.left==='0'){w.textContent='The time is up, but this browser hasn’t noticed yet. Trying '+site+' again. Firefox can take a few minutes, and closing and reopening it is quicker.';clearInterval(t);return}
   const m=Math.ceil((end-Date.now())/60000);
   if(m<=0){w.textContent='Time’s up. ';const a=document.createElement('a');a.href=location.href;a.textContent='Open '+site+' again';w.append(a);clearInterval(t);reachable();return}
   w.textContent=site[0].toUpperCase()+site.slice(1)+' is blocked until '+clock+', '+(m>=60?Math.floor(m/60)+' hr'+(m%60?' '+m%60+' min':''):m+' min')+' from now.';
