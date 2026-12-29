@@ -58,14 +58,22 @@ def live(d):
 def listed(d, url, seconds):
     """Seconds until the list shows, reloading the way a person would. Notes if the real site turns up instead."""
     def shows():
+        t = time.time()
         try:
             d.get(url)
-        except Exception:
-            pass
+            got = f"{d.title!r} at {d.current_url}"
+        except Exception as e:
+            got = str(e).split("\n")[0][:170]
+        if d.title != LIST and (not tries or tries[-1][1] != got):
+            tries.append((f"{time.time() - t:.0f}s", got))
         if d.title != LIST and d.current_url.startswith("http") and live(d):
             leaks.append(d.current_url)
         return d.title == LIST
-    return wait(shows, seconds, .5)
+    tries = []
+    took = wait(shows, seconds, .5)
+    if tries:
+        info("before the list, " + url, tries[:6])
+    return took
 
 
 def returns(d, seconds):

@@ -85,6 +85,13 @@ check("YouTube is on to start with", [x["name"] for x in s["sites"] if x["on"]] 
 s = api("start", {"minutes": 60, "locked": True})
 check("locked block starts", s.get("locked") is True, s.get("error", ""))
 check("blocked at once, IPv4 and IPv6", wait(blocked, 5) is not None, resolves("www.youtube.com"))
+def plain_http():
+    req = urllib.request.Request("http://www.youtube.com/", headers={"Accept": "text/html"})
+    with urllib.request.urlopen(req, timeout=5) as r:
+        return "Things to do besides YouTube" in r.read().decode()
+
+
+check("the list also answers at plain http addresses", wait(plain_http, 5) is not None)
 check("Google sign-in is left alone", SINK not in str(resolves("accounts.youtube.com")))
 check("stop button refused", "locked" in api("stop", {}).get("error", ""))
 time.sleep(1)

@@ -29,6 +29,12 @@ jobs:
       - name: Python packages
         if: matrix.part != 'unit' && matrix.part != 'defender'
         run: pip install --disable-pip-version-check -q selenium pillow
+      - name: Free port 80, which only this test machine uses for its own web server
+        if: matrix.part != 'unit'
+        run: |
+          Stop-Service W3SVC, WAS -Force -ErrorAction SilentlyContinue
+          Start-Sleep 2
+          "still on port 80: $(@(Get-NetTCPConnection -LocalPort 80 -State Listen -ErrorAction SilentlyContinue).Count)"
       - name: Install, attack, uninstall
         if: matrix.part == 'lifecycle'
         run: python test/lifecycle.py
