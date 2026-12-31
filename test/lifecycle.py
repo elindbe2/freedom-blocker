@@ -1,6 +1,10 @@
 """Install the way a person does, attack a locked block, then uninstall and look for leftovers."""
 import winreg
+import shutil
 from common import *
+
+EXE = shutil.copy(EXE, "dist/FreedomBlocker-Setup.exe")  # the name people download it under
+EXE = os.path.abspath(EXE)
 
 OLD_BEGIN, OLD_END = "# >>> FreedomBlocker BEGIN", "# <<< FreedomBlocker END"
 user32 = ctypes.windll.user32
