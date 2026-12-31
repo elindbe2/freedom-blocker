@@ -1,7 +1,7 @@
 <# :
 @echo off
 rem Ends any block from any version of Freedom Blocker, then says what it found.
-rem Everything below the "#>" line is PowerShell, which this first part runs.
+rem This first part only starts the PowerShell below it.
 title Unblock
 set "FB_SELF=%~f0"
 powershell.exe -NoProfile -ExecutionPolicy Bypass -Command ". ([scriptblock]::Create([IO.File]::ReadAllText($env:FB_SELF)))"

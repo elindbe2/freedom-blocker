@@ -19,6 +19,11 @@ else:
         json.dump({"Sessions": [{"Id": "a", "Name": "Video", "Sites": ["youtube.com"], "StartUnix": now, "EndUnix": now + 7200, "Locked": True}]}, f)
     old = subprocess.Popen(["powershell.exe", "-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", OLD])
     check("the older version blocks", wait(lambda: listed() and task(), 40) is not None)
+    info("its state", {"task": task(), "in hosts": listed(), "exit": old.poll()})
+    picture("older-version")
+    for f in os.listdir(DATA):
+        if f.endswith((".log", ".json")):
+            info(f, open(os.path.join(DATA, f), errors="replace").read()[-900:])
     if which == "old":
         with open(HOSTS, "wb") as f:
             f.write(before)
