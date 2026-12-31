@@ -129,7 +129,7 @@ user32.PostMessageW(first, 0x0111, 1, 0)
 done = wait(lambda: box() not in (None, first) and service() == "absent", 40)
 check("forced uninstall works during a locked block", done is not None, f"{done}s, {service()}")
 picture("removed-box")
-user32.PostMessageW(box(), 0x0111, 1, 0)
+user32.PostMessageW(box(), 0x0010, 0, 0)  # WM_CLOSE: in a box with only OK, that button isn't number 1
 check("and its program finishes", wait(lambda: "FreedomBlocker.exe" not in run("tasklist")[1], 15) is not None)
 
 
