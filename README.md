@@ -60,7 +60,7 @@ If you had the earlier PowerShell version, installing this one removes it.
 ## Remove
 
 Windows Settings, Apps, Freedom Blocker, Uninstall. This waits for a locked block to finish. If you
-must remove it during one, run this in a terminal opened as administrator:
+must remove it during one, press Windows+R, paste this and press Enter:
 
 ```
 "C:\Program Files\FreedomBlocker\FreedomBlocker.exe" uninstall --force

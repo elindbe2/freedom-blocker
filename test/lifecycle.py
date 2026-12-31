@@ -118,8 +118,19 @@ check("moving the clock doesn't end it", s["active"] and left - s["leftMs"] < 30
 print(open(os.path.join(DATA, "log.txt")).read())
 
 # Emergency removal, then a clean reinstall without restarting first.
-code, out = run(EXE, "uninstall", "--yes", "--force")
-check("forced uninstall works", code == 0, out)
+# This is the README's command, typed into the Run box, with its two message boxes answered.
+api("stop", {})
+check("still locked just before", api("state")["locked"] is True)
+ps("""(New-Object -ComObject WScript.Shell).Run('"C:\\Program Files\\FreedomBlocker\\FreedomBlocker.exe" uninstall --force')""")
+check("asks before removing", wait(box) is not None)
+picture("remove-box")
+first = box()
+user32.PostMessageW(first, 0x0111, 1, 0)
+done = wait(lambda: box() not in (None, first) and service() == "absent", 40)
+check("forced uninstall works during a locked block", done is not None, f"{done}s, {service()}")
+picture("removed-box")
+user32.PostMessageW(box(), 0x0111, 1, 0)
+check("and its program finishes", wait(lambda: "FreedomBlocker.exe" not in run("tasklist")[1], 15) is not None)
 
 
 def clean(label):
