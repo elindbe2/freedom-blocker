@@ -1,3 +1,4 @@
 * text=auto eol=lf
 *.png binary
-*.bat text eol=crlf
+# Kept with Windows line endings in the repo itself, so downloading it straight from GitHub works.
+*.bat -text
