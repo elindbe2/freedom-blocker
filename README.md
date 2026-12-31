@@ -7,7 +7,8 @@ It's one program with a web page for its controls. No account, no server, nothin
 
 ## Install
 
-1. Run `FreedomBlocker.exe` (Windows 10 or 11).
+1. Download [FreedomBlocker.exe](https://github.com/elindbe2/freedom-blocker/releases/latest/download/FreedomBlocker.exe)
+   and run it (Windows 10 or 11).
 2. Windows may say it "protected your PC", because the program isn't signed. Choose **More info**, then **Run anyway**.
 3. Press **OK**, then **Yes** when Windows asks for permission.
 
@@ -65,6 +66,10 @@ must remove it during one, press Windows+R, paste this and press Enter:
 ```
 "C:\Program Files\FreedomBlocker\FreedomBlocker.exe" uninstall --force
 ```
+
+If a block won't end, whichever version started it, run
+[Unblock.bat](https://github.com/elindbe2/freedom-blocker/releases/latest/download/Unblock.bat). It ends the block, removes the
+app and says what it found.
 
 ## Build and test
 
