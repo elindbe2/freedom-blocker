@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [unit, lifecycle, chrome, edge, firefox plain, firefox secure, defender]
+        part: [unit, lifecycle, chrome, edge, firefox plain, firefox secure, defender, unblock old, unblock new, unblock upgrade]
     name: ${{ matrix.part }}
     runs-on: windows-latest
     timeout-minutes: 25
@@ -35,6 +35,13 @@ jobs:
           Stop-Service W3SVC, WAS -Force -ErrorAction SilentlyContinue
           Start-Sleep 2
           "still on port 80: $(@(Get-NetTCPConnection -LocalPort 80 -State Listen -ErrorAction SilentlyContinue).Count)"
+      - name: Unblock
+        if: startsWith(matrix.part, 'unblock')
+        run: |
+          git fetch -q --depth 1 origin f0a9221d7868d84ffde4a597d91e754b50753279
+          git archive f0a9221d7868d84ffde4a597d91e754b50753279 windows -o old.zip
+          Expand-Archive old.zip "$env:RUNNER_TEMP\old version"
+          python test/unblock.py $("${{ matrix.part }}".Split(' ')[1])
       - name: Install, attack, uninstall
         if: matrix.part == 'lifecycle'
         run: python test/lifecycle.py
